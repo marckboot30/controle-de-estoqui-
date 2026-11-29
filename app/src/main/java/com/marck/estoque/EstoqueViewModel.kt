@@ -61,32 +61,24 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         return m
     }
 
-    private fun novoCodigo(): Pair<String, Long> {
-        val existentes = dados.pallets.map { it.codigo.uppercase() }.toSet()
-        var n = dados.proximoPallet
-        while ("P" + n.toString().padStart(5, '0') in existentes) n++
-        return ("P" + n.toString().padStart(5, '0')) to n
-    }
-
     fun criarPallet(materialId: Long, peso: Double, codigoFixo: String? = null): Pallet {
-        val (codigoNovo, numero) = novoCodigo()
-        val codigo = codigoFixo ?: codigoNovo
+        // Cada material/fornecedor tem a sua contagem: 1, 2, 3…
+        var numero = (dados.pallets.filter { it.materialId == materialId }.maxOfOrNull { it.numero } ?: 0) + 1
+        val existentes = dados.pallets.map { it.codigo.uppercase() }.toSet()
+        fun codigoDe(n: Int) = "M$materialId-" + n.toString().padStart(3, '0')
+        var codigo = codigoFixo ?: codigoDe(numero)
+        if (codigoFixo == null) {
+            while (codigo.uppercase() in existentes) codigo = codigoDe(++numero)
+        }
         val id = dados.proximoId
-        val p = Pallet(id, codigo, materialId, peso, peso, Status.ESTOQUE, agora())
+        val p = Pallet(id, codigo, materialId, peso, peso, Status.ESTOQUE, agora(), numero = numero)
         val tipo = if (codigoFixo != null) TipoMov.IMPORTADO else TipoMov.ENTRADA
         val mov = Movimento(id + 1, id, tipo, peso, peso, agora())
-        // Se veio de outro celular (ex.: P00050), pula a numeração para não repetir código
-        val numFixo = codigoFixo?.drop(1)?.toLongOrNull()
-        val proximoPallet = maxOf(
-            if (codigoFixo == null) numero + 1 else dados.proximoPallet,
-            (numFixo ?: 0) + 1,
-        )
         salvar(
             dados.copy(
                 pallets = dados.pallets + p,
                 movimentos = dados.movimentos + mov,
                 proximoId = id + 2,
-                proximoPallet = proximoPallet,
             )
         )
         return p
@@ -110,7 +102,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         if (p.status != Status.ESTOQUE) return
         registrar(p, p.copy(status = Status.RETIRADO, pesoRetirado = p.pesoAtual), TipoMov.RETIRADA, p.pesoAtual)
         val m = material(p.materialId)
-        aviso = "Retirado: ${kg(p.pesoAtual)} de ${m?.titulo ?: ""}"
+        aviso = "Retirado: ${m?.titulo ?: ""} ${p.rotulo} (${kg(p.pesoAtual)})"
     }
 
     /** O pallet voltou da produção: registra quanto sobrou. */
@@ -131,7 +123,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         val p = pallet(id) ?: return
         val usado = if (p.status == Status.RETIRADO) p.pesoRetirado else p.pesoAtual
         registrar(p, p.copy(status = Status.ACABOU, pesoAtual = 0.0), TipoMov.ACABOU, usado, "Não sobrou nada")
-        aviso = "Pallet ${p.codigo} finalizado: usado ${kg(usado)}"
+        aviso = "${p.rotulo} finalizado: usado ${kg(usado)}"
     }
 
     /** Recontagem com o pallet no estoque. */
@@ -170,7 +162,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         }
         val m = criarMaterial(lido.nome, lido.fornecedor)
         val p = criarPallet(m.id, lido.peso, lido.codigo.uppercase())
-        aviso = "Pallet ${p.codigo} cadastrado"
+        aviso = "${m.titulo} ${p.rotulo} cadastrado"
         trocar(Tela.DetalhePallet(p.id))
     }
 

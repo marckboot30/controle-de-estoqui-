@@ -379,8 +379,9 @@ private fun TelaListaPallets(vm: EstoqueViewModel, materialId: Long) {
             ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(p.codigo, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text(p.rotulo, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         Text("Entrada ${dataCurta(p.criadoEm)} · ${kg(p.pesoEntrada)}", color = Cores.Cinza, fontSize = 13.sp)
+                        Text("Código ${p.codigo}", color = Cores.Cinza, fontSize = 12.sp)
                         Spacer(Modifier.height(6.dp))
                         StatusChip(p.status)
                     }
@@ -476,7 +477,7 @@ private fun TelaEscanear(vm: EstoqueViewModel) {
             title = { Text("Digitar código") },
             text = {
                 Column {
-                    Text("Use quando a etiqueta estiver suja ou rasgada. O código fica embaixo do peso (ex.: P00012).")
+                    Text("Use quando a etiqueta estiver suja ou rasgada. O código fica embaixo do número do pallet (ex.: M2-001).")
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = codigo,
@@ -489,9 +490,7 @@ private fun TelaEscanear(vm: EstoqueViewModel) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    var c = codigo.trim()
-                    if (c.isNotEmpty() && c.all { it.isDigit() }) c = "P" + c.padStart(5, '0')
-                    if (vm.processarLeitura(c)) digitar = false
+                    if (vm.processarLeitura(codigo.trim())) digitar = false
                 }) { Text("Buscar") }
             },
             dismissButton = { TextButton(onClick = { digitar = false }) { Text("Cancelar") } },
@@ -659,10 +658,10 @@ private fun TelaEtiqueta(vm: EstoqueViewModel, palletId: Long, nova: Boolean) {
     }
     val bmp = remember(p, m) { Etiquetas.etiqueta(p, m) }
     Pagina {
-        Cabecalho(if (nova) "Etiqueta pronta" else "Etiqueta ${p.codigo}", voltar = { vm.voltar() })
+        Cabecalho(if (nova) "Etiqueta pronta" else "Etiqueta ${p.rotulo}", voltar = { vm.voltar() })
         if (nova) {
             Text(
-                "Pallet ${p.codigo} entrou no estoque: ${kg(p.pesoAtual)} de ${m.titulo}. Imprima e cole no pallet.",
+                "${m.titulo} ${p.rotulo} entrou no estoque com ${kg(p.pesoAtual)}. Imprima e cole no pallet.",
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             Spacer(Modifier.height(12.dp))
@@ -714,7 +713,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
     var excluir by remember { mutableStateOf(false) }
 
     Pagina {
-        Cabecalho(p.codigo, voltar = { vm.voltar() })
+        Cabecalho("Pallet ${p.rotulo}", voltar = { vm.voltar() })
         Card(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -724,6 +723,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                     Column(Modifier.weight(1f)) {
                         Text(m.nome, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Text(m.fornecedor, fontSize = 16.sp, color = Cores.Cinza)
+                        Text("Código ${p.codigo}", fontSize = 13.sp, color = Cores.Cinza)
                     }
                     StatusChip(p.status)
                 }
@@ -826,7 +826,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
         AlertDialog(
             onDismissRequest = { confirmarAcabou = false },
             title = { Text("Usou tudo?") },
-            text = { Text("O pallet ${p.codigo} sai do estoque de vez (${kg(p.pesoRetirado)} usados).") },
+            text = { Text("O pallet ${p.rotulo} sai do estoque de vez (${kg(p.pesoRetirado)} usados).") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmarAcabou = false
@@ -872,7 +872,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
     if (excluir) {
         AlertDialog(
             onDismissRequest = { excluir = false },
-            title = { Text("Excluir pallet ${p.codigo}?") },
+            title = { Text("Excluir pallet ${p.rotulo}?") },
             text = { Text("Use só se foi cadastrado errado. Ele some do estoque e do histórico.") },
             confirmButton = {
                 TextButton(onClick = {
@@ -968,7 +968,7 @@ private fun TelaHistorico(vm: EstoqueViewModel) {
         items(movs) { mov ->
             val p = palletPorId[mov.palletId]
             val m = p?.let { materialPorId[it.materialId] }
-            ItemMovimento(mov, listOfNotNull(p?.codigo, m?.titulo).joinToString(" · ")) {
+            ItemMovimento(mov, listOfNotNull(m?.titulo, p?.rotulo).joinToString(" ")) {
                 if (p != null) vm.ir(Tela.DetalhePallet(p.id))
             }
         }

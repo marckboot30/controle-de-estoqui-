@@ -30,7 +30,11 @@ data class Pallet(
     val criadoEm: Long,
     /** Quanto saiu do estoque na última retirada (para perguntar quanto sobrou na volta). */
     val pesoRetirado: Double = 0.0,
-)
+    /** Numeração própria de cada material/fornecedor: PP preto da RG nº 1, 2, 3… */
+    val numero: Int = 0,
+) {
+    val rotulo: String get() = "Nº $numero"
+}
 
 enum class TipoMov(val rotulo: String) {
     ENTRADA("Entrada"),
@@ -79,6 +83,7 @@ data class Dados(
                         .put("status", it.status.name)
                         .put("criadoEm", it.criadoEm)
                         .put("pesoRetirado", it.pesoRetirado)
+                        .put("numero", it.numero)
                 )
             }
         })
@@ -113,8 +118,9 @@ data class Dados(
                     status = Status.valueOf(it.getString("status")),
                     criadoEm = it.getLong("criadoEm"),
                     pesoRetirado = it.optDouble("pesoRetirado", 0.0),
+                    numero = it.optInt("numero", 0),
                 )
-            }
+            }.let(::numerar)
             val movs = o.getJSONArray("movimentos").objetos().map {
                 Movimento(
                     id = it.getLong("id"),
@@ -133,6 +139,17 @@ data class Dados(
                 proximoId = o.optLong("proximoId", 1),
                 proximoPallet = o.optLong("proximoPallet", 1),
             )
+        }
+
+        /** Pallets antigos (sem número) ganham a numeração do seu material, na ordem de entrada. */
+        private fun numerar(lista: List<Pallet>): List<Pallet> {
+            if (lista.none { it.numero == 0 }) return lista
+            val novos = mutableMapOf<Long, Pallet>()
+            lista.groupBy { it.materialId }.forEach { (_, ps) ->
+                var n = ps.maxOf { it.numero }
+                ps.filter { it.numero == 0 }.sortedBy { it.criadoEm }.forEach { novos[it.id] = it.copy(numero = ++n) }
+            }
+            return lista.map { novos[it.id] ?: it }
         }
 
         private fun JSONArray.objetos(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
