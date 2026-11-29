@@ -1,0 +1,206 @@
+package com.marck.estoque
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Material de um fornecedor, cadastrado só uma vez. Ex.: "PP preto" da "Vitaciclo". */
+data class Material(val id: Long, val nome: String, val fornecedor: String) {
+    val titulo: String get() = "$nome – $fornecedor"
+}
+
+enum class Status(val rotulo: String) {
+    ESTOQUE("No estoque"),
+    RETIRADO("Em produção"),
+    ACABOU("Usado"),
+}
+
+/** Cada pallet tem a sua etiqueta (QR code) com um código único. */
+data class Pallet(
+    val id: Long,
+    val codigo: String,
+    val materialId: Long,
+    val pesoEntrada: Double,
+    val pesoAtual: Double,
+    val status: Status,
+    val criadoEm: Long,
+    /** Quanto saiu do estoque na última retirada (para perguntar quanto sobrou na volta). */
+    val pesoRetirado: Double = 0.0,
+)
+
+enum class TipoMov(val rotulo: String) {
+    ENTRADA("Entrada"),
+    RETIRADA("Retirada p/ produção"),
+    RETORNO("Retorno ao estoque"),
+    ACABOU("Usado tudo"),
+    AJUSTE("Recontagem"),
+    IMPORTADO("Cadastrado pela etiqueta"),
+}
+
+data class Movimento(
+    val id: Long,
+    val palletId: Long,
+    val tipo: TipoMov,
+    val peso: Double,
+    val saldo: Double,
+    val data: Long,
+    val obs: String = "",
+)
+
+data class Dados(
+    val materiais: List<Material> = emptyList(),
+    val pallets: List<Pallet> = emptyList(),
+    val movimentos: List<Movimento> = emptyList(),
+    val proximoId: Long = 1,
+    val proximoPallet: Long = 1,
+) {
+    fun paraJson(): JSONObject = JSONObject().apply {
+        put("versao", 1)
+        put("proximoId", proximoId)
+        put("proximoPallet", proximoPallet)
+        put("materiais", JSONArray().apply {
+            materiais.forEach {
+                put(JSONObject().put("id", it.id).put("nome", it.nome).put("fornecedor", it.fornecedor))
+            }
+        })
+        put("pallets", JSONArray().apply {
+            pallets.forEach {
+                put(
+                    JSONObject()
+                        .put("id", it.id)
+                        .put("codigo", it.codigo)
+                        .put("materialId", it.materialId)
+                        .put("pesoEntrada", it.pesoEntrada)
+                        .put("pesoAtual", it.pesoAtual)
+                        .put("status", it.status.name)
+                        .put("criadoEm", it.criadoEm)
+                        .put("pesoRetirado", it.pesoRetirado)
+                )
+            }
+        })
+        put("movimentos", JSONArray().apply {
+            movimentos.forEach {
+                put(
+                    JSONObject()
+                        .put("id", it.id)
+                        .put("palletId", it.palletId)
+                        .put("tipo", it.tipo.name)
+                        .put("peso", it.peso)
+                        .put("saldo", it.saldo)
+                        .put("data", it.data)
+                        .put("obs", it.obs)
+                )
+            }
+        })
+    }
+
+    companion object {
+        fun deJson(o: JSONObject): Dados {
+            val mats = o.getJSONArray("materiais").objetos().map {
+                Material(it.getLong("id"), it.getString("nome"), it.getString("fornecedor"))
+            }
+            val pals = o.getJSONArray("pallets").objetos().map {
+                Pallet(
+                    id = it.getLong("id"),
+                    codigo = it.getString("codigo"),
+                    materialId = it.getLong("materialId"),
+                    pesoEntrada = it.getDouble("pesoEntrada"),
+                    pesoAtual = it.getDouble("pesoAtual"),
+                    status = Status.valueOf(it.getString("status")),
+                    criadoEm = it.getLong("criadoEm"),
+                    pesoRetirado = it.optDouble("pesoRetirado", 0.0),
+                )
+            }
+            val movs = o.getJSONArray("movimentos").objetos().map {
+                Movimento(
+                    id = it.getLong("id"),
+                    palletId = it.getLong("palletId"),
+                    tipo = TipoMov.valueOf(it.getString("tipo")),
+                    peso = it.getDouble("peso"),
+                    saldo = it.getDouble("saldo"),
+                    data = it.getLong("data"),
+                    obs = it.optString("obs", ""),
+                )
+            }
+            return Dados(
+                materiais = mats,
+                pallets = pals,
+                movimentos = movs,
+                proximoId = o.optLong("proximoId", 1),
+                proximoPallet = o.optLong("proximoPallet", 1),
+            )
+        }
+
+        private fun JSONArray.objetos(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+    }
+}
+
+/** Guarda tudo num arquivo dentro do app. Salva de forma segura (arquivo temporário + troca). */
+class Armazem(private val arquivo: File) {
+    fun carregar(): Dados {
+        if (!arquivo.exists()) return Dados()
+        return try {
+            Dados.deJson(JSONObject(arquivo.readText()))
+        } catch (e: Exception) {
+            // Não apaga nada: guarda o arquivo com problema para dar pra recuperar depois
+            arquivo.copyTo(File(arquivo.parentFile, "estoque-com-erro-${System.currentTimeMillis()}.json"), overwrite = true)
+            Dados()
+        }
+    }
+
+    fun salvar(d: Dados) {
+        val tmp = File(arquivo.parentFile, arquivo.name + ".tmp")
+        tmp.writeText(d.paraJson().toString())
+        if (!tmp.renameTo(arquivo)) {
+            arquivo.writeText(d.paraJson().toString())
+            tmp.delete()
+        }
+    }
+}
+
+/**
+ * Conteúdo do QR code: EST1|P00012|PP preto|Vitaciclo|805
+ * O app usa o código (P00012) para achar o pallet. Material, fornecedor e peso vão juntos
+ * para que outro celular consiga cadastrar o pallet só lendo a etiqueta.
+ */
+object CodigoQR {
+    private const val PREFIXO = "EST1"
+
+    data class Lido(val codigo: String, val nome: String, val fornecedor: String, val peso: Double)
+
+    fun montar(p: Pallet, m: Material): String =
+        listOf(PREFIXO, p.codigo, limpar(m.nome), limpar(m.fornecedor), numeroSimples(p.pesoAtual))
+            .joinToString("|")
+
+    fun ler(texto: String): Lido? {
+        val partes = texto.trim().split("|")
+        if (partes.size < 5 || partes[0] != PREFIXO) return null
+        val peso = partes[4].toDoubleOrNull() ?: return null
+        if (partes[1].isBlank()) return null
+        return Lido(partes[1].trim(), partes[2].trim(), partes[3].trim(), peso)
+    }
+
+    private fun limpar(s: String) = s.replace("|", "/").trim()
+    private fun numeroSimples(v: Double): String =
+        if (v % 1.0 == 0.0) v.toLong().toString() else String.format(Locale.US, "%.2f", v)
+}
+
+private val formatoNumero: NumberFormat
+    get() = NumberFormat.getNumberInstance(Locale("pt", "BR")).apply { maximumFractionDigits = 2 }
+
+fun kg(v: Double): String = formatoNumero.format(v) + " kg"
+
+/** Aceita "805", "805,5", "805.5" e "1.250,5". */
+fun lerNumero(s: String): Double? {
+    var t = s.trim().replace(" ", "")
+    if (t.isEmpty()) return null
+    t = if (t.contains(",")) t.replace(".", "").replace(",", ".") else t
+    return t.toDoubleOrNull()
+}
+
+fun dataHora(ms: Long): String = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR")).format(Date(ms))
+fun dataCurta(ms: Long): String = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date(ms))

@@ -1,0 +1,1013 @@
+package com.marck.estoque
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddBox
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+// =====================================================================
+// Estrutura geral
+// =====================================================================
+
+@Composable
+fun App(vm: EstoqueViewModel) {
+    val ctx = LocalContext.current
+    val aviso = vm.aviso
+    LaunchedEffect(aviso) {
+        if (aviso != null) {
+            Toast.makeText(ctx, aviso, Toast.LENGTH_LONG).show()
+            vm.aviso = null
+        }
+    }
+    BackHandler(enabled = vm.pilha.size > 1) { vm.voltar() }
+
+    val aba = vm.pilha.first()
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            NavigationBar(containerColor = Color.White) {
+                ItemAba(aba is Tela.Estoque || aba is Tela.Backup, Icons.Filled.Inventory2, "Estoque") {
+                    vm.abrirAba(Tela.Estoque)
+                }
+                ItemAba(aba is Tela.Escanear, Icons.Filled.QrCodeScanner, "Escanear") {
+                    vm.abrirAba(Tela.Escanear)
+                }
+                ItemAba(aba is Tela.NovoPallet, Icons.Filled.AddBox, "Novo pallet") {
+                    vm.abrirAba(Tela.NovoPallet())
+                }
+                ItemAba(aba is Tela.Historico, Icons.Filled.History, "Histórico") {
+                    vm.abrirAba(Tela.Historico)
+                }
+            }
+        },
+    ) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            when (val t = vm.tela) {
+                Tela.Estoque -> TelaEstoque(vm)
+                Tela.Escanear -> TelaEscanear(vm)
+                is Tela.NovoPallet -> TelaNovoPallet(vm, t.materialId)
+                Tela.Historico -> TelaHistorico(vm)
+                Tela.Backup -> TelaBackup(vm)
+                is Tela.ListaPallets -> TelaListaPallets(vm, t.materialId)
+                is Tela.DetalhePallet -> TelaDetalhe(vm, t.palletId)
+                is Tela.Etiqueta -> TelaEtiqueta(vm, t.palletId, t.nova)
+                is Tela.Desconhecido -> TelaDesconhecido(vm, t.lido)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.ItemAba(selecionado: Boolean, icone: ImageVector, rotulo: String, aoClicar: () -> Unit) {
+    NavigationBarItem(
+        selected = selecionado,
+        onClick = aoClicar,
+        icon = { Icon(icone, contentDescription = rotulo) },
+        label = { Text(rotulo, fontSize = 12.sp) },
+    )
+}
+
+@Composable
+private fun Cabecalho(titulo: String, voltar: (() -> Unit)? = null, acoes: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (voltar != null) {
+            IconButton(onClick = voltar) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar") }
+        } else {
+            Spacer(Modifier.width(12.dp))
+        }
+        Text(
+            titulo,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+        )
+        acoes()
+    }
+}
+
+@Composable
+private fun Pagina(conteudo: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+        content = conteudo,
+    )
+}
+
+@Composable
+private fun StatusChip(s: Status) {
+    val (fundo, texto) = when (s) {
+        Status.ESTOQUE -> Cores.VerdeClaro to Cores.Verde
+        Status.RETIRADO -> Cores.LaranjaClaro to Cores.Laranja
+        Status.ACABOU -> Cores.CinzaClaro to Cores.Cinza
+    }
+    Surface(color = fundo, shape = RoundedCornerShape(50)) {
+        Text(
+            s.rotulo,
+            color = texto,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun BotaoGrande(texto: String, icone: ImageVector? = null, cor: Color = Cores.Verde, habilitado: Boolean = true, aoClicar: () -> Unit) {
+    Button(
+        onClick = aoClicar,
+        enabled = habilitado,
+        colors = ButtonDefaults.buttonColors(containerColor = cor),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(58.dp),
+    ) {
+        if (icone != null) {
+            Icon(icone, null)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(texto, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun BotaoSecundario(texto: String, icone: ImageVector? = null, aoClicar: () -> Unit) {
+    OutlinedButton(
+        onClick = aoClicar,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(52.dp),
+    ) {
+        if (icone != null) {
+            Icon(icone, null)
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(texto, fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun CampoPeso(valor: String, rotulo: String, aoMudar: (String) -> Unit) {
+    OutlinedTextField(
+        value = valor,
+        onValueChange = { novo -> aoMudar(novo.filter { it.isDigit() || it == ',' || it == '.' }) },
+        label = { Text(rotulo) },
+        suffix = { Text("kg") },
+        singleLine = true,
+        textStyle = MaterialTheme.typography.headlineSmall,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    )
+}
+
+// =====================================================================
+// Estoque (tela inicial)
+// =====================================================================
+
+@Composable
+private fun TelaEstoque(vm: EstoqueViewModel) {
+    val d = vm.dados
+    val ativos = d.pallets.filter { it.status != Status.ACABOU }
+    val noEstoque = ativos.filter { it.status == Status.ESTOQUE }
+    val emProducao = ativos.filter { it.status == Status.RETIRADO }
+
+    // Agrupa por nome do material (PP preto), e dentro dele cada fornecedor
+    val grupos = d.materiais
+        .mapNotNull { m -> ativos.filter { it.materialId == m.id }.takeIf { it.isNotEmpty() }?.let { m to it } }
+        .groupBy { it.first.nome.trim().lowercase() }
+        .values
+        .sortedBy { it.first().first.nome.lowercase() }
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Cabecalho("Estoque") {
+                IconButton(onClick = { vm.ir(Tela.Backup) }) { Icon(Icons.Filled.Save, "Backup") }
+            }
+        }
+        item {
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CardResumo("No estoque", kg(noEstoque.sumOf { it.pesoAtual }), "${noEstoque.size} pallets", Cores.Verde, Modifier.weight(1f))
+                CardResumo("Em produção", kg(emProducao.sumOf { it.pesoAtual }), "${emProducao.size} pallets", Cores.Laranja, Modifier.weight(1f))
+            }
+        }
+        if (grupos.isEmpty()) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.Inventory2, null, tint = Cores.Cinza, modifier = Modifier.size(56.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Nenhum pallet no estoque ainda.\nCadastre o primeiro e cole a etiqueta.",
+                        textAlign = TextAlign.Center,
+                        color = Cores.Cinza,
+                    )
+                }
+                BotaoGrande("Cadastrar pallet", Icons.Filled.AddBox) { vm.abrirAba(Tela.NovoPallet()) }
+            }
+        }
+        items(grupos) { lista -> CardMaterial(vm, lista) }
+    }
+}
+
+@Composable
+private fun CardResumo(titulo: String, valor: String, detalhe: String, cor: Color, modifier: Modifier) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = Color.White)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(titulo, color = Cores.Cinza, fontSize = 13.sp)
+            Text(valor, color = cor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(detalhe, color = Cores.Cinza, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun CardMaterial(vm: EstoqueViewModel, lista: List<Pair<Material, List<Pallet>>>) {
+    val nome = lista.first().first.nome
+    val total = lista.sumOf { (_, ps) -> ps.filter { it.status == Status.ESTOQUE }.sumOf { it.pesoAtual } }
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+    ) {
+        Column(Modifier.padding(vertical = 12.dp)) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(nome, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                Text(kg(total), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Cores.Verde)
+            }
+            lista.sortedBy { it.first.fornecedor.lowercase() }.forEach { (m, ps) ->
+                val estoque = ps.filter { it.status == Status.ESTOQUE }
+                val prod = ps.filter { it.status == Status.RETIRADO }
+                HorizontalDivider(Modifier.padding(top = 10.dp), color = Cores.CinzaClaro)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { vm.ir(Tela.ListaPallets(m.id)) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(m.fornecedor, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(kg(estoque.sumOf { it.pesoAtual }), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        var detalhe = "${estoque.size} pallet" + if (estoque.size == 1) "" else "s"
+                        if (prod.isNotEmpty()) detalhe += " · ${prod.size} em produção"
+                        Text(detalhe, color = Cores.Cinza, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelaListaPallets(vm: EstoqueViewModel, materialId: Long) {
+    val m = vm.material(materialId)
+    val pallets = vm.dados.pallets
+        .filter { it.materialId == materialId }
+        .sortedWith(compareBy<Pallet> { it.status.ordinal }.thenByDescending { it.criadoEm })
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item { Cabecalho(m?.titulo ?: "Pallets", voltar = { vm.voltar() }) }
+        item {
+            Text(
+                "Toque num pallet para ver o histórico, retirar ou reimprimir a etiqueta.",
+                color = Cores.Cinza, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+        items(pallets) { p ->
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable { vm.ir(Tela.DetalhePallet(p.id)) },
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.codigo, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text("Entrada ${dataCurta(p.criadoEm)} · ${kg(p.pesoEntrada)}", color = Cores.Cinza, fontSize = 13.sp)
+                        Spacer(Modifier.height(6.dp))
+                        StatusChip(p.status)
+                    }
+                    Text(kg(p.pesoAtual), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                }
+            }
+        }
+    }
+}
+
+// =====================================================================
+// Escanear
+// =====================================================================
+
+@Composable
+private fun TelaEscanear(vm: EstoqueViewModel) {
+    val ctx = LocalContext.current
+    var permitido by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    val pedir = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permitido = it }
+    LaunchedEffect(Unit) { if (!permitido) pedir.launch(Manifest.permission.CAMERA) }
+    var lanterna by remember { mutableStateOf(false) }
+    var digitar by remember { mutableStateOf(false) }
+
+    if (!permitido) {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(Icons.Filled.QrCodeScanner, null, modifier = Modifier.size(64.dp), tint = Cores.Cinza)
+            Spacer(Modifier.height(12.dp))
+            Text("O app precisa da câmera para ler as etiquetas.", textAlign = TextAlign.Center)
+            Spacer(Modifier.height(16.dp))
+            BotaoGrande("Permitir câmera") { pedir.launch(Manifest.permission.CAMERA) }
+            Spacer(Modifier.height(8.dp))
+            BotaoSecundario("Digitar o código", Icons.Filled.Keyboard) { digitar = true }
+        }
+    } else {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            LeitorCamera(lanterna = lanterna, modifier = Modifier.fillMaxSize()) { texto -> vm.processarLeitura(texto) }
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .size(260.dp)
+                    .border(4.dp, Color.White, RoundedCornerShape(24.dp))
+            )
+            Text(
+                "Aponte para o QR code da etiqueta",
+                color = Color.White,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 24.dp)
+                    .background(Color(0x99000000), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            Row(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                BotaoRedondo(if (lanterna) Icons.Filled.FlashOff else Icons.Filled.FlashOn, if (lanterna) "Apagar luz" else "Lanterna") {
+                    lanterna = !lanterna
+                }
+                BotaoRedondo(Icons.Filled.Keyboard, "Digitar código") { digitar = true }
+            }
+        }
+    }
+
+    if (digitar) {
+        var codigo by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { digitar = false },
+            title = { Text("Digitar código") },
+            text = {
+                Column {
+                    Text("Use quando a etiqueta estiver suja ou rasgada. O código fica embaixo do peso (ex.: P00012).")
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = codigo,
+                        onValueChange = { codigo = it.uppercase() },
+                        label = { Text("Código") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    var c = codigo.trim()
+                    if (c.isNotEmpty() && c.all { it.isDigit() }) c = "P" + c.padStart(5, '0')
+                    if (vm.processarLeitura(c)) digitar = false
+                }) { Text("Buscar") }
+            },
+            dismissButton = { TextButton(onClick = { digitar = false }) { Text("Cancelar") } },
+        )
+    }
+}
+
+@Composable
+private fun BotaoRedondo(icone: ImageVector, rotulo: String, aoClicar: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = Color(0xCCFFFFFF),
+            modifier = Modifier.size(60.dp).clickable { aoClicar() },
+        ) {
+            Box(contentAlignment = Alignment.Center) { Icon(icone, rotulo, tint = Color.Black) }
+        }
+        Text(rotulo, color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+// =====================================================================
+// Novo pallet
+// =====================================================================
+
+@Composable
+private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
+    val materiais = vm.dados.materiais.sortedWith(compareBy({ it.nome.lowercase() }, { it.fornecedor.lowercase() }))
+    var selecionado by remember(materialInicial) { mutableStateOf(materialInicial) }
+    var novo by remember { mutableStateOf(materiais.isEmpty()) }
+    var nome by remember { mutableStateOf("") }
+    var fornecedor by remember { mutableStateOf("") }
+    var peso by remember { mutableStateOf("") }
+    var busca by remember { mutableStateOf("") }
+
+    Pagina {
+        Cabecalho("Novo pallet")
+        Text(
+            "Escolha o material, pese o pallet e gere a etiqueta.",
+            color = Cores.Cinza, modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(Modifier.height(16.dp))
+        Titulo("1. Material e fornecedor")
+
+        if (!novo) {
+            if (materiais.size > 6) {
+                OutlinedTextField(
+                    value = busca, onValueChange = { busca = it },
+                    label = { Text("Buscar material") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            materiais
+                .filter { busca.isBlank() || it.titulo.contains(busca.trim(), ignoreCase = true) }
+                .forEach { m -> OpcaoMaterial(m, selecionado == m.id) { selecionado = m.id } }
+            Spacer(Modifier.height(4.dp))
+            TextButton(
+                onClick = { novo = true; selecionado = null },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) {
+                Icon(Icons.Filled.Add, null)
+                Spacer(Modifier.width(4.dp))
+                Text("Material ou fornecedor novo")
+            }
+        } else {
+            OutlinedTextField(
+                value = nome, onValueChange = { nome = it },
+                label = { Text("Material (ex.: PP preto, Margarina)") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = fornecedor, onValueChange = { fornecedor = it },
+                label = { Text("Fornecedor (ex.: Vitaciclo, RG)") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+            val sugestoes = (materiais.map { it.fornecedor } ).distinctBy { it.lowercase() }
+            if (sugestoes.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    sugestoes.forEach { f ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (f.equals(fornecedor, true)) Cores.VerdeClaro else Cores.CinzaClaro,
+                            modifier = Modifier.clickable { fornecedor = f },
+                        ) {
+                            Text(f, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                        }
+                    }
+                }
+            }
+            if (materiais.isNotEmpty()) {
+                TextButton(onClick = { novo = false }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text("Escolher da lista")
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Titulo("2. Peso do pallet")
+        CampoPeso(peso, "Peso na balança") { peso = it }
+        Spacer(Modifier.height(24.dp))
+
+        val pesoNum = lerNumero(peso)
+        val pronto = pesoNum != null && pesoNum > 0 &&
+            (if (novo) nome.isNotBlank() && fornecedor.isNotBlank() else selecionado != null)
+        BotaoGrande("Gerar etiqueta", Icons.Filled.QrCode, habilitado = pronto) {
+            val mId = if (novo) vm.criarMaterial(nome, fornecedor).id else selecionado
+            if (mId != null && pesoNum != null) {
+                val p = vm.criarPallet(mId, pesoNum)
+                vm.ir(Tela.Etiqueta(p.id, nova = true))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Titulo(texto: String) {
+    Text(
+        texto,
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+    )
+}
+
+@Composable
+private fun OpcaoMaterial(m: Material, marcado: Boolean, aoClicar: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (marcado) Cores.VerdeClaro else Color.White,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .border(if (marcado) 2.dp else 1.dp, if (marcado) Cores.Verde else Cores.CinzaClaro, RoundedCornerShape(12.dp))
+            .clickable { aoClicar() },
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(m.nome, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Text(m.fornecedor, color = Cores.Cinza, fontSize = 14.sp)
+            }
+            if (marcado) Icon(Icons.Filled.CheckCircle, null, tint = Cores.Verde)
+        }
+    }
+}
+
+// =====================================================================
+// Etiqueta
+// =====================================================================
+
+@Composable
+private fun TelaEtiqueta(vm: EstoqueViewModel, palletId: Long, nova: Boolean) {
+    val ctx = LocalContext.current
+    val p = vm.pallet(palletId)
+    val m = p?.let { vm.material(it.materialId) }
+    if (p == null || m == null) {
+        Cabecalho("Etiqueta", voltar = { vm.voltar() })
+        return
+    }
+    val bmp = remember(p, m) { Etiquetas.etiqueta(p, m) }
+    Pagina {
+        Cabecalho(if (nova) "Etiqueta pronta" else "Etiqueta ${p.codigo}", voltar = { vm.voltar() })
+        if (nova) {
+            Text(
+                "Pallet ${p.codigo} entrou no estoque: ${kg(p.pesoAtual)} de ${m.titulo}. Imprima e cole no pallet.",
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = "Etiqueta",
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .aspectRatio(bmp.width.toFloat() / bmp.height)
+                .border(1.dp, Cores.CinzaClaro),
+        )
+        Spacer(Modifier.height(16.dp))
+        BotaoGrande("Imprimir", Icons.Filled.Print) { Etiquetas.imprimir(ctx, bmp, p.codigo) }
+        Spacer(Modifier.height(8.dp))
+        BotaoSecundario("Enviar p/ app da impressora", Icons.Filled.Share) { Etiquetas.compartilhar(ctx, bmp, p.codigo) }
+        if (nova) {
+            Spacer(Modifier.height(8.dp))
+            BotaoSecundario("Outro pallet de ${m.nome} – ${m.fornecedor}", Icons.Filled.Add) {
+                vm.abrirAba(Tela.NovoPallet(m.id))
+            }
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = { vm.abrirAba(Tela.Estoque) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text("Concluir")
+            }
+        }
+    }
+}
+
+// =====================================================================
+// Detalhe do pallet (abre ao escanear)
+// =====================================================================
+
+@Composable
+private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
+    val p = vm.pallet(palletId)
+    val m = p?.let { vm.material(it.materialId) }
+    if (p == null || m == null) {
+        Column {
+            Cabecalho("Pallet", voltar = { vm.voltar() })
+            Text("Esse pallet foi excluído.", modifier = Modifier.padding(16.dp))
+        }
+        return
+    }
+    var sobra by remember(p.id, p.status) { mutableStateOf("") }
+    var confirmarAcabou by remember { mutableStateOf(false) }
+    var recontar by remember { mutableStateOf(false) }
+    var excluir by remember { mutableStateOf(false) }
+
+    Pagina {
+        Cabecalho(p.codigo, voltar = { vm.voltar() })
+        Card(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(m.nome, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text(m.fornecedor, fontSize = 16.sp, color = Cores.Cinza)
+                    }
+                    StatusChip(p.status)
+                }
+                Spacer(Modifier.height(12.dp))
+                Row {
+                    Info("Entrada", kg(p.pesoEntrada), Modifier.weight(1f))
+                    val rotulo = when (p.status) {
+                        Status.ESTOQUE -> "No estoque"
+                        Status.RETIRADO -> "Saiu p/ produção"
+                        Status.ACABOU -> "Sobrou"
+                    }
+                    Info(rotulo, kg(p.pesoAtual), Modifier.weight(1f))
+                }
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+
+        when (p.status) {
+            Status.ESTOQUE -> {
+                BotaoGrande("Retirar para a produção", Icons.Filled.Upload) {
+                    vm.retirar(p.id)
+                    vm.voltar()
+                }
+                Spacer(Modifier.height(8.dp))
+                BotaoSecundario("Recontagem (corrigir peso)", Icons.Filled.Edit) { recontar = true }
+            }
+
+            Status.RETIRADO -> {
+                Card(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Cores.LaranjaClaro),
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Voltando pro estoque?", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(
+                            "Saíram ${kg(p.pesoRetirado)} em ${dataHora(vm.movimentosDe(p.id).firstOrNull()?.data ?: p.criadoEm)}. Quanto sobrou?",
+                            fontSize = 15.sp,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                CampoPeso(sobra, "Quanto sobrou") { sobra = it }
+                val sobraNum = lerNumero(sobra)
+                val maior = sobraNum != null && sobraNum > p.pesoRetirado
+                if (maior) {
+                    Text(
+                        "Atenção: é mais do que saiu (${kg(p.pesoRetirado)}). Confira o peso.",
+                        color = Cores.Vermelho, fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                } else if (sobraNum != null && sobraNum > 0) {
+                    Text(
+                        "Foi usado ${kg(p.pesoRetirado - sobraNum)}",
+                        color = Cores.Cinza, fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                BotaoGrande("Voltar pro estoque", Icons.Filled.Inventory2, habilitado = sobraNum != null && sobraNum > 0 && !maior) {
+                    if (sobraNum != null) {
+                        vm.retornar(p.id, sobraNum)
+                        vm.voltar()
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                BotaoSecundario("Usou tudo, não sobrou nada") { confirmarAcabou = true }
+            }
+
+            Status.ACABOU -> {
+                Text(
+                    "Esse pallet já foi todo usado. A etiqueta pode ser jogada fora.",
+                    color = Cores.Cinza, modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.padding(horizontal = 8.dp)) {
+            if (p.status != Status.ACABOU) {
+                TextButton(onClick = { vm.ir(Tela.Etiqueta(p.id, nova = false)) }) {
+                    Icon(Icons.Filled.Print, null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Reimprimir etiqueta")
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { excluir = true }) {
+                Icon(Icons.Filled.Delete, null, tint = Cores.Vermelho)
+                Spacer(Modifier.width(4.dp))
+                Text("Excluir", color = Cores.Vermelho)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Titulo("Histórico deste pallet")
+        vm.movimentosDe(p.id).forEach { mov -> ItemMovimento(mov, null) }
+    }
+
+    if (confirmarAcabou) {
+        AlertDialog(
+            onDismissRequest = { confirmarAcabou = false },
+            title = { Text("Usou tudo?") },
+            text = { Text("O pallet ${p.codigo} sai do estoque de vez (${kg(p.pesoRetirado)} usados).") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmarAcabou = false
+                    vm.acabou(p.id)
+                    vm.voltar()
+                }) { Text("Sim, acabou") }
+            },
+            dismissButton = { TextButton(onClick = { confirmarAcabou = false }) { Text("Cancelar") } },
+        )
+    }
+
+    if (recontar) {
+        var novoPeso by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { recontar = false },
+            title = { Text("Recontagem") },
+            text = {
+                Column {
+                    Text("Peso registrado agora: ${kg(p.pesoAtual)}. Qual o peso certo?")
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = novoPeso,
+                        onValueChange = { v -> novoPeso = v.filter { it.isDigit() || it == ',' || it == '.' } },
+                        label = { Text("Peso (kg)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val v = lerNumero(novoPeso)
+                    if (v != null) {
+                        vm.ajustar(p.id, v)
+                        recontar = false
+                    }
+                }) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = { recontar = false }) { Text("Cancelar") } },
+        )
+    }
+
+    if (excluir) {
+        AlertDialog(
+            onDismissRequest = { excluir = false },
+            title = { Text("Excluir pallet ${p.codigo}?") },
+            text = { Text("Use só se foi cadastrado errado. Ele some do estoque e do histórico.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    excluir = false
+                    vm.excluir(p.id)
+                    vm.voltar()
+                }) { Text("Excluir", color = Cores.Vermelho) }
+            },
+            dismissButton = { TextButton(onClick = { excluir = false }) { Text("Cancelar") } },
+        )
+    }
+}
+
+@Composable
+private fun Info(rotulo: String, valor: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(rotulo, color = Cores.Cinza, fontSize = 13.sp)
+        Text(valor, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+    }
+}
+
+@Composable
+private fun ItemMovimento(mov: Movimento, titulo: String?, aoClicar: (() -> Unit)? = null) {
+    val cor = when (mov.tipo) {
+        TipoMov.ENTRADA, TipoMov.IMPORTADO, TipoMov.RETORNO -> Cores.Verde
+        TipoMov.RETIRADA -> Cores.Laranja
+        TipoMov.ACABOU -> Cores.Cinza
+        TipoMov.AJUSTE -> Color(0xFF1565C0)
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .let { if (aoClicar != null) it.clickable { aoClicar() } else it }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).background(cor, RoundedCornerShape(50)))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("${mov.tipo.rotulo} · ${kg(mov.peso)}", fontWeight = FontWeight.SemiBold)
+            if (titulo != null) Text(titulo, fontSize = 14.sp)
+            if (mov.obs.isNotBlank()) Text(mov.obs, color = Cores.Cinza, fontSize = 13.sp)
+            Text(dataHora(mov.data), color = Cores.Cinza, fontSize = 12.sp)
+        }
+    }
+    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Cores.CinzaClaro)
+}
+
+// =====================================================================
+// Pallet que não está neste celular
+// =====================================================================
+
+@Composable
+private fun TelaDesconhecido(vm: EstoqueViewModel, lido: CodigoQR.Lido) {
+    Pagina {
+        Cabecalho("Pallet ${lido.codigo}", voltar = { vm.voltar() })
+        Text(
+            "Essa etiqueta é do app, mas o pallet não está cadastrado neste celular.",
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        Card(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text(lido.nome, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(lido.fornecedor, color = Cores.Cinza)
+                Spacer(Modifier.height(8.dp))
+                Text(kg(lido.peso), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        BotaoGrande("Cadastrar no estoque", Icons.Filled.AddBox) { vm.cadastrarPelaEtiqueta(lido) }
+    }
+}
+
+// =====================================================================
+// Histórico
+// =====================================================================
+
+@Composable
+private fun TelaHistorico(vm: EstoqueViewModel) {
+    val d = vm.dados
+    val palletPorId = d.pallets.associateBy { it.id }
+    val materialPorId = d.materiais.associateBy { it.id }
+    val movs = d.movimentos.sortedByDescending { it.data }.take(500)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { Cabecalho("Histórico") }
+        if (movs.isEmpty()) {
+            item { Text("Nada registrado ainda.", color = Cores.Cinza, modifier = Modifier.padding(16.dp)) }
+        }
+        items(movs) { mov ->
+            val p = palletPorId[mov.palletId]
+            val m = p?.let { materialPorId[it.materialId] }
+            ItemMovimento(mov, listOfNotNull(p?.codigo, m?.titulo).joinToString(" · ")) {
+                if (p != null) vm.ir(Tela.DetalhePallet(p.id))
+            }
+        }
+    }
+}
+
+// =====================================================================
+// Backup
+// =====================================================================
+
+@Composable
+private fun TelaBackup(vm: EstoqueViewModel) {
+    val ctx = LocalContext.current
+    var textoRestaurar by remember { mutableStateOf<String?>(null) }
+    val abrir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            textoRestaurar = try {
+                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            } catch (e: Exception) {
+                null
+            }
+            if (textoRestaurar == null) vm.aviso = "Não consegui abrir o arquivo"
+        }
+    }
+
+    Pagina {
+        Cabecalho("Backup", voltar = { vm.voltar() })
+        Text(
+            "Os dados do estoque ficam guardados só neste celular. Salve um backup de vez em quando " +
+                "(manda pro seu WhatsApp, e-mail ou Google Drive). Se trocar ou perder o celular, é só restaurar.",
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "${vm.dados.materiais.size} materiais · ${vm.dados.pallets.size} pallets · ${vm.dados.movimentos.size} registros",
+            color = Cores.Cinza, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Spacer(Modifier.height(20.dp))
+        BotaoGrande("Salvar backup", Icons.Filled.Share) {
+            val pasta = File(ctx.cacheDir, "backup").apply { mkdirs() }
+            val nome = "estoque-backup-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date()) + ".json"
+            val arq = File(pasta, nome)
+            arq.writeText(vm.backupJson())
+            Etiquetas.enviarArquivo(ctx, arq, "application/json", "Salvar backup em…")
+        }
+        Spacer(Modifier.height(8.dp))
+        BotaoSecundario("Restaurar backup", Icons.Filled.Upload) {
+            abrir.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*"))
+        }
+    }
+
+    val texto = textoRestaurar
+    if (texto != null) {
+        AlertDialog(
+            onDismissRequest = { textoRestaurar = null },
+            title = { Text("Restaurar backup?") },
+            text = { Text("O estoque atual deste celular vai ser trocado pelo do backup.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    textoRestaurar = null
+                    vm.restaurar(texto)
+                }) { Text("Restaurar") }
+            },
+            dismissButton = { TextButton(onClick = { textoRestaurar = null }) { Text("Cancelar") } },
+        )
+    }
+}

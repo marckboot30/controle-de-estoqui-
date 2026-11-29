@@ -1,0 +1,190 @@
+package com.marck.estoque
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import org.json.JSONObject
+import java.io.File
+
+sealed interface Tela {
+    data object Estoque : Tela
+    data object Escanear : Tela
+    data class NovoPallet(val materialId: Long? = null) : Tela
+    data object Historico : Tela
+    data object Backup : Tela
+    data class ListaPallets(val materialId: Long) : Tela
+    data class DetalhePallet(val palletId: Long) : Tela
+    data class Etiqueta(val palletId: Long, val nova: Boolean) : Tela
+    data class Desconhecido(val lido: CodigoQR.Lido) : Tela
+}
+
+class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
+    private val armazem = Armazem(File(app.filesDir, "estoque.json"))
+
+    var dados by mutableStateOf(armazem.carregar())
+        private set
+    var pilha by mutableStateOf(listOf<Tela>(Tela.Estoque))
+        private set
+    var aviso by mutableStateOf<String?>(null)
+
+    val tela: Tela get() = pilha.last()
+
+    // ---------- Navegação ----------
+    fun abrirAba(t: Tela) { pilha = listOf(t) }
+    fun ir(t: Tela) { pilha = pilha + t }
+    fun trocar(t: Tela) { pilha = pilha.dropLast(1) + t }
+    fun voltar() { if (pilha.size > 1) pilha = pilha.dropLast(1) }
+
+    // ---------- Consultas ----------
+    fun material(id: Long) = dados.materiais.firstOrNull { it.id == id }
+    fun pallet(id: Long) = dados.pallets.firstOrNull { it.id == id }
+    fun movimentosDe(palletId: Long) =
+        dados.movimentos.filter { it.palletId == palletId }.sortedByDescending { it.data }
+
+    private fun salvar(novo: Dados) {
+        dados = novo
+        armazem.salvar(novo)
+    }
+
+    private fun agora() = System.currentTimeMillis()
+
+    // ---------- Cadastro ----------
+    fun criarMaterial(nome: String, fornecedor: String): Material {
+        val n = nome.trim()
+        val f = fornecedor.trim()
+        dados.materiais.firstOrNull { it.nome.equals(n, true) && it.fornecedor.equals(f, true) }
+            ?.let { return it }
+        val m = Material(dados.proximoId, n, f)
+        salvar(dados.copy(materiais = dados.materiais + m, proximoId = dados.proximoId + 1))
+        return m
+    }
+
+    private fun novoCodigo(): Pair<String, Long> {
+        val existentes = dados.pallets.map { it.codigo.uppercase() }.toSet()
+        var n = dados.proximoPallet
+        while ("P" + n.toString().padStart(5, '0') in existentes) n++
+        return ("P" + n.toString().padStart(5, '0')) to n
+    }
+
+    fun criarPallet(materialId: Long, peso: Double, codigoFixo: String? = null): Pallet {
+        val (codigoNovo, numero) = novoCodigo()
+        val codigo = codigoFixo ?: codigoNovo
+        val id = dados.proximoId
+        val p = Pallet(id, codigo, materialId, peso, peso, Status.ESTOQUE, agora())
+        val tipo = if (codigoFixo != null) TipoMov.IMPORTADO else TipoMov.ENTRADA
+        val mov = Movimento(id + 1, id, tipo, peso, peso, agora())
+        // Se veio de outro celular (ex.: P00050), pula a numeração para não repetir código
+        val numFixo = codigoFixo?.drop(1)?.toLongOrNull()
+        val proximoPallet = maxOf(
+            if (codigoFixo == null) numero + 1 else dados.proximoPallet,
+            (numFixo ?: 0) + 1,
+        )
+        salvar(
+            dados.copy(
+                pallets = dados.pallets + p,
+                movimentos = dados.movimentos + mov,
+                proximoId = id + 2,
+                proximoPallet = proximoPallet,
+            )
+        )
+        return p
+    }
+
+    private fun registrar(p: Pallet, novo: Pallet, tipo: TipoMov, peso: Double, obs: String = "") {
+        val mov = Movimento(dados.proximoId, p.id, tipo, peso, novo.pesoAtual, agora(), obs)
+        salvar(
+            dados.copy(
+                pallets = dados.pallets.map { if (it.id == p.id) novo else it },
+                movimentos = dados.movimentos + mov,
+                proximoId = dados.proximoId + 1,
+            )
+        )
+    }
+
+    // ---------- Movimentos ----------
+    /** Sai o pallet inteiro do estoque para a produção. */
+    fun retirar(id: Long) {
+        val p = pallet(id) ?: return
+        if (p.status != Status.ESTOQUE) return
+        registrar(p, p.copy(status = Status.RETIRADO, pesoRetirado = p.pesoAtual), TipoMov.RETIRADA, p.pesoAtual)
+        val m = material(p.materialId)
+        aviso = "Retirado: ${kg(p.pesoAtual)} de ${m?.titulo ?: ""}"
+    }
+
+    /** O pallet voltou da produção: registra quanto sobrou. */
+    fun retornar(id: Long, sobra: Double) {
+        val p = pallet(id) ?: return
+        if (p.status != Status.RETIRADO) return
+        if (sobra <= 0.0) { acabou(id); return }
+        val usado = (p.pesoRetirado - sobra).coerceAtLeast(0.0)
+        registrar(
+            p, p.copy(status = Status.ESTOQUE, pesoAtual = sobra), TipoMov.RETORNO, sobra,
+            "Usado ${kg(usado)} dos ${kg(p.pesoRetirado)}",
+        )
+        aviso = "Voltou pro estoque: ${kg(sobra)} (usado ${kg(usado)})"
+    }
+
+    /** Usou tudo, não sobrou nada. */
+    fun acabou(id: Long) {
+        val p = pallet(id) ?: return
+        val usado = if (p.status == Status.RETIRADO) p.pesoRetirado else p.pesoAtual
+        registrar(p, p.copy(status = Status.ACABOU, pesoAtual = 0.0), TipoMov.ACABOU, usado, "Não sobrou nada")
+        aviso = "Pallet ${p.codigo} finalizado: usado ${kg(usado)}"
+    }
+
+    /** Recontagem com o pallet no estoque. */
+    fun ajustar(id: Long, novoPeso: Double) {
+        val p = pallet(id) ?: return
+        if (novoPeso <= 0.0) { acabou(id); return }
+        registrar(p, p.copy(pesoAtual = novoPeso), TipoMov.AJUSTE, novoPeso, "Antes: ${kg(p.pesoAtual)}")
+        aviso = "Peso atualizado: ${kg(novoPeso)}"
+    }
+
+    fun excluir(id: Long) {
+        salvar(
+            dados.copy(
+                pallets = dados.pallets.filter { it.id != id },
+                movimentos = dados.movimentos.filter { it.palletId != id },
+            )
+        )
+    }
+
+    // ---------- Leitura do QR ----------
+    /** Retorna false se o código não for de uma etiqueta do app (a câmera continua lendo). */
+    fun processarLeitura(texto: String): Boolean {
+        val lido = CodigoQR.ler(texto)
+        val codigo = lido?.codigo ?: texto.trim()
+        val p = dados.pallets.firstOrNull { it.codigo.equals(codigo, true) }
+        return when {
+            p != null -> { ir(Tela.DetalhePallet(p.id)); true }
+            lido != null -> { ir(Tela.Desconhecido(lido)); true }
+            else -> { aviso = "Esse código não é de uma etiqueta do Estoque"; false }
+        }
+    }
+
+    fun cadastrarPelaEtiqueta(lido: CodigoQR.Lido) {
+        dados.pallets.firstOrNull { it.codigo.equals(lido.codigo, true) }?.let {
+            trocar(Tela.DetalhePallet(it.id)); return
+        }
+        val m = criarMaterial(lido.nome, lido.fornecedor)
+        val p = criarPallet(m.id, lido.peso, lido.codigo.uppercase())
+        aviso = "Pallet ${p.codigo} cadastrado"
+        trocar(Tela.DetalhePallet(p.id))
+    }
+
+    // ---------- Backup ----------
+    fun backupJson(): String = dados.paraJson().toString(2)
+
+    fun restaurar(texto: String): Boolean = try {
+        val d = Dados.deJson(JSONObject(texto))
+        salvar(d)
+        pilha = listOf(Tela.Estoque)
+        aviso = "Backup restaurado: ${d.pallets.size} pallets"
+        true
+    } catch (e: Exception) {
+        aviso = "Esse arquivo não é um backup válido do Estoque"
+        false
+    }
+}
