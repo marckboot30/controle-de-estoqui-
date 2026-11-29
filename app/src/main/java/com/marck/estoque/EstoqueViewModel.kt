@@ -54,7 +54,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Cadastro ----------
     fun criarMaterial(nome: String, fornecedor: String, codigoProduto: String = "", categoria: Categoria = Categoria.RECICLADO): Material {
-        val n = nome.trim()
+        val n = siglasEmMaiusculo(nome.trim())
         val f = fornecedor.trim()
         val c = codigoProduto.trim()
         dados.materiais.firstOrNull { it.nome.equals(n, true) && it.fornecedor.equals(f, true) }?.let { existente ->
@@ -68,6 +68,12 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         val m = Material(dados.proximoId, n, f, siglaPara(n, f, dados.materiais.map { it.sigla }), c, categoria)
         salvar(dados.copy(materiais = dados.materiais + m, proximoId = dados.proximoId + 1))
         return m
+    }
+
+    /** "Pp preto" -> "PP preto", "pead branco" -> "PEAD branco". */
+    private fun siglasEmMaiusculo(t: String): String {
+        val siglas = setOf("PP", "PE", "PEAD", "PEBD", "PET", "PS", "ABS", "PVC", "PA", "PC", "EVA", "TPE", "TPU", "HDPE", "LDPE")
+        return t.split(" ").joinToString(" ") { w -> if (w.uppercase() in siglas) w.uppercase() else w }
     }
 
     fun mudarCategoria(materialId: Long, categoria: Categoria) {

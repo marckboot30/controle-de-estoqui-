@@ -591,6 +591,10 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
     val materiais = vm.dados.materiais.sortedWith(compareBy({ it.nome.lowercase() }, { it.fornecedor.lowercase() }))
     var selecionado by remember(materialInicial) { mutableStateOf(materialInicial) }
     var novo by remember { mutableStateOf(materiais.isEmpty()) }
+    /** Fornecedor escolhido no atalho (null = ainda não escolheu ou é fornecedor novo). */
+    var fornecedorSel by remember(materialInicial) {
+        mutableStateOf(materialInicial?.let { id -> vm.material(id)?.fornecedor })
+    }
     var nome by remember { mutableStateOf("") }
     var fornecedor by remember { mutableStateOf("") }
     var codigoProduto by remember { mutableStateOf("") }
@@ -625,6 +629,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
             }
             if (conhecido != null) {
                 novo = false
+                fornecedorSel = conhecido.fornecedor
                 selecionado = conhecido.id
                 linhas = emptyList()
                 vm.aviso = "Reconhecido: ${conhecido.titulo}"
@@ -635,7 +640,10 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                 linhas = lidas.take(40)
                 vm.dados.materiais.map { it.fornecedor }.distinctBy { it.lowercase() }
                     .firstOrNull { normalizar(it).length >= 2 && tudo.contains(normalizar(it)) }
-                    ?.let { fornecedor = it }
+                    .let { achado ->
+                        fornecedorSel = achado
+                        if (achado != null) fornecedor = achado
+                    }
                 alvo = Alvo.MATERIAL
                 if (tudo.contains("PIGMENT") || tudo.contains("MASTERBATCH")) categoria = Categoria.PIGMENTO
                 else if (tudo.contains("VIRGEM")) categoria = Categoria.VIRGEM
@@ -664,42 +672,60 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
             if (!lendo) fotografar()
         }
         Spacer(Modifier.height(16.dp))
-        Titulo("1. Produto e fornecedor")
-
-        if (!novo) {
-            if (materiais.size > 6) {
-                OutlinedTextField(
-                    value = busca, onValueChange = { busca = it },
-                    label = { Text("Buscar produto") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Chip("Tudo", filtroLista == null) { filtroLista = null }
-                Categoria.entries.forEach { c -> Chip(c.rotulo, filtroLista == c) { filtroLista = c } }
-            }
-            Spacer(Modifier.height(4.dp))
-            materiais
-                .filter { filtroLista == null || it.categoria == filtroLista }
-                .filter {
-                    busca.isBlank() || it.titulo.contains(busca.trim(), ignoreCase = true) ||
-                        it.codigoProduto.contains(busca.trim(), ignoreCase = true)
+        val fornecedores = materiais.map { it.fornecedor }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
+        if (!novo && fornecedorSel == null) {
+            // ---- Passo 1: escolher o fornecedor ----
+            Titulo("1. Fornecedor")
+            fornecedores.forEach { f ->
+                val qtd = materiais.count { it.fornecedor.equals(f, true) }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .border(1.dp, Cores.CinzaClaro, RoundedCornerShape(12.dp))
+                        .clickable { fornecedorSel = f; selecionado = null },
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(f, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        Text("$qtd produto" + if (qtd == 1) "" else "s", color = Cores.Cinza, fontSize = 14.sp)
+                    }
                 }
-                .forEach { m -> OpcaoMaterial(m, selecionado == m.id) { selecionado = m.id } }
-            Spacer(Modifier.height(4.dp))
+            }
             TextButton(
-                onClick = { novo = true; selecionado = null },
+                onClick = { novo = true; fornecedorSel = null; fornecedor = ""; selecionado = null },
                 modifier = Modifier.padding(horizontal = 8.dp),
             ) {
                 Icon(Icons.Filled.Add, null)
                 Spacer(Modifier.width(4.dp))
-                Text("Produto ou fornecedor novo")
+                Text("Fornecedor novo")
+            }
+        } else if (!novo) {
+            // ---- Passo 2: produto desse fornecedor ----
+            val forn = fornecedorSel ?: ""
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Fornecedor", color = Cores.Cinza, fontSize = 13.sp)
+                    Text(forn, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                }
+                TextButton(onClick = { fornecedorSel = null; selecionado = null }) { Text("Trocar") }
+            }
+            Spacer(Modifier.height(8.dp))
+            Titulo("1. Produto")
+            materiais
+                .filter { it.fornecedor.equals(forn, true) }
+                .forEach { m -> OpcaoMaterial(m, selecionado == m.id) { selecionado = m.id } }
+            TextButton(
+                onClick = { novo = true; selecionado = null; fornecedor = forn },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) {
+                Icon(Icons.Filled.Add, null)
+                Spacer(Modifier.width(4.dp))
+                Text("Produto novo de $forn")
             }
         } else {
+            Titulo(if (fornecedorSel != null) "1. Produto novo" else "1. Produto e fornecedor novos")
             if (linhas.isNotEmpty()) {
                 Text(
                     "Toque no texto lido da etiqueta para preencher:",
@@ -742,7 +768,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                                 .clickable {
                                     when (alvo) {
                                         Alvo.MATERIAL -> nome = linha
-                                        Alvo.FORNECEDOR -> fornecedor = linha
+                                        Alvo.FORNECEDOR -> { fornecedor = linha; fornecedorSel = null }
                                         Alvo.CODIGO -> codigoProduto = linha
                                     }
                                     // Passa para o próximo campo vazio
@@ -774,31 +800,39 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
+            if (fornecedorSel != null) {
+                Text(
+                    "Fornecedor: $fornecedorSel",
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                )
+            } else {
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = fornecedor, onValueChange = { fornecedor = it },
-                label = { Text("Fornecedor (ex.: Vitaciclo, RG)") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            )
-            val sugestoes = materiais.map { it.fornecedor }.distinctBy { it.lowercase() }
-            if (sugestoes.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    sugestoes.forEach { f ->
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (f.equals(fornecedor, true)) Cores.VerdeClaro else Cores.CinzaClaro,
-                            modifier = Modifier.clickable { fornecedor = f },
-                        ) {
-                            Text(f, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                OutlinedTextField(
+                    value = fornecedor, onValueChange = { fornecedor = it },
+                    label = { Text("Fornecedor (ex.: Vitaciclo, RG)") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+                val sugestoes = materiais.map { it.fornecedor }.distinctBy { it.lowercase() }
+                if (sugestoes.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        sugestoes.forEach { f ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (f.equals(fornecedor, true)) Cores.VerdeClaro else Cores.CinzaClaro,
+                                modifier = Modifier.clickable { fornecedor = f },
+                            ) {
+                                Text(f, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                            }
                         }
                     }
+                } else {
+                    Spacer(Modifier.height(8.dp))
                 }
-            } else {
-                Spacer(Modifier.height(8.dp))
             }
             OutlinedTextField(
                 value = codigoProduto, onValueChange = { codigoProduto = it },
@@ -810,7 +844,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                 TextButton(
                     onClick = { novo = false; linhas = emptyList() },
                     modifier = Modifier.padding(horizontal = 8.dp),
-                ) { Text("Escolher da lista") }
+                ) { Text("Voltar para a lista") }
             }
         }
 
@@ -852,9 +886,9 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
 
         val pesoNum = lerNumero(peso)
         val pronto = pesoNum != null && pesoNum > 0 &&
-            (if (novo) nome.isNotBlank() && fornecedor.isNotBlank() else selecionado != null)
+            (if (novo) nome.isNotBlank() && (fornecedorSel ?: fornecedor).isNotBlank() else selecionado != null)
         BotaoGrande("Gerar etiqueta", Icons.Filled.QrCode, habilitado = pronto) {
-            val mId = if (novo) vm.criarMaterial(nome, fornecedor, codigoProduto, categoria).id else selecionado
+            val mId = if (novo) vm.criarMaterial(nome, fornecedorSel ?: fornecedor, codigoProduto, categoria).id else selecionado
             if (mId != null && pesoNum != null) {
                 val p = vm.criarPallet(mId, pesoNum)
                 vm.ir(Tela.Etiqueta(p.id, nova = true))
