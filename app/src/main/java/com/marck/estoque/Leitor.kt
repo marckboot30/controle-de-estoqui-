@@ -101,3 +101,19 @@ fun LeitorCamera(lanterna: Boolean, modifier: Modifier = Modifier, aoLer: (Strin
 
     AndroidView(factory = { previewView }, modifier = modifier)
 }
+
+/** Lê o QR code de uma imagem da galeria (ex.: foto da etiqueta que chegou pelo WhatsApp). */
+fun lerQrDeImagem(ctx: android.content.Context, uri: android.net.Uri, resultado: (String?) -> Unit) {
+    val entrada = try {
+        InputImage.fromFilePath(ctx, uri)
+    } catch (e: Exception) {
+        resultado(null); return
+    }
+    val leitor = BarcodeScanning.getClient(
+        BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+    )
+    leitor.process(entrada)
+        .addOnSuccessListener { codigos -> resultado(codigos.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue) }
+        .addOnFailureListener { resultado(null) }
+        .addOnCompleteListener { leitor.close() }
+}

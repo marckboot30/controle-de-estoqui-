@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Print
@@ -61,6 +63,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -150,6 +153,11 @@ private fun RowScope.ItemAba(selecionado: Boolean, icone: ImageVector, rotulo: S
         onClick = aoClicar,
         icon = { Icon(icone, contentDescription = rotulo) },
         label = { Text(rotulo, fontSize = 12.sp) },
+        colors = NavigationBarItemDefaults.colors(
+            selectedIconColor = Cores.Verde,
+            selectedTextColor = Cores.Verde,
+            indicatorColor = Cores.VerdeClaro,
+        ),
     )
 }
 
@@ -397,6 +405,20 @@ private fun TelaEscanear(vm: EstoqueViewModel) {
     LaunchedEffect(Unit) { if (!permitido) pedir.launch(Manifest.permission.CAMERA) }
     var lanterna by remember { mutableStateOf(false) }
     var digitar by remember { mutableStateOf(false) }
+    val escolherFoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            lerQrDeImagem(ctx, uri) { texto ->
+                if (texto == null) {
+                    vm.aviso = "Não achei QR code nessa imagem"
+                } else {
+                    vm.processarLeitura(texto)
+                }
+            }
+        }
+    }
+    val abrirGaleria = {
+        escolherFoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
 
     if (!permitido) {
         Column(
@@ -411,6 +433,8 @@ private fun TelaEscanear(vm: EstoqueViewModel) {
             BotaoGrande("Permitir câmera") { pedir.launch(Manifest.permission.CAMERA) }
             Spacer(Modifier.height(8.dp))
             BotaoSecundario("Digitar o código", Icons.Filled.Keyboard) { digitar = true }
+            Spacer(Modifier.height(8.dp))
+            BotaoSecundario("Ler QR de uma foto", Icons.Filled.Image) { abrirGaleria() }
         }
     } else {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -439,6 +463,7 @@ private fun TelaEscanear(vm: EstoqueViewModel) {
                 BotaoRedondo(if (lanterna) Icons.Filled.FlashOff else Icons.Filled.FlashOn, if (lanterna) "Apagar luz" else "Lanterna") {
                     lanterna = !lanterna
                 }
+                BotaoRedondo(Icons.Filled.Image, "Da galeria") { abrirGaleria() }
                 BotaoRedondo(Icons.Filled.Keyboard, "Digitar código") { digitar = true }
             }
         }

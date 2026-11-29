@@ -27,7 +27,11 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 colorScheme = lightColorScheme(
                     primary = Cores.Verde,
+                    primaryContainer = Cores.VerdeClaro,
+                    onPrimaryContainer = Cores.Verde,
                     secondary = Cores.Laranja,
+                    secondaryContainer = Cores.VerdeClaro,
+                    onSecondaryContainer = Cores.Verde,
                     background = Color(0xFFF7F7F7),
                     surface = Color.White,
                 )
