@@ -150,6 +150,7 @@ fun App(vm: EstoqueViewModel) {
                 Tela.Relatorio -> TelaRelatorio(vm)
                 Tela.Conferencia -> TelaConferencia(vm)
                 Tela.AjudaVoz -> TelaAjudaVoz(vm)
+                Tela.ConfigBot -> TelaConfigBot(vm)
             }
             ControleVoz(
                 vm,

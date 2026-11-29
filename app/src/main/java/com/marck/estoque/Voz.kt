@@ -29,76 +29,140 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
-/** Fala em voz alta (voz do próprio celular, funciona sem internet). */
-class Fala(ctx: Context) {
+/** Dados do estoque, um só para o app inteiro (telas, botão da tela inicial e Bot). */
+object Banco {
+    private var armazem: Armazem? = null
+    private val estado = mutableStateOf(Dados())
+    val dados: Dados get() = estado.value
+
+    @Synchronized
+    fun iniciar(ctx: Context) {
+        if (armazem != null) return
+        val a = Armazem(File(ctx.applicationContext.filesDir, "estoque.json"))
+        armazem = a
+        estado.value = a.carregar()
+    }
+
+    @Synchronized
+    fun salvar(novo: Dados) {
+        estado.value = novo
+        armazem?.salvar(novo)
+    }
+}
+
+/** Fala em voz alta (voz do próprio celular, funciona sem internet). Uma só para o app inteiro. */
+class Fala private constructor(ctx: Context) {
     private var pronto = false
+    private var falhou = false
     private var pendente: Pair<String, String>? = null
     private val principal = Handler(Looper.getMainLooper())
-
-    /** Chamado quando termina de falar uma pergunta de confirmação. */
-    var aoTerminarPergunta: (() -> Unit)? = null
+    private val aoTerminar = ConcurrentHashMap<String, () -> Unit>()
+    private var contador = 0
 
     private lateinit var tts: TextToSpeech
 
     init {
         tts = TextToSpeech(ctx.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts.language = Locale("pt", "BR")
+                val br = Locale("pt", "BR")
+                tts.language = br
+                // A melhor voz em português do Brasil que funciona sem internet
+                try {
+                    tts.voices
+                        ?.filter { it.locale.language == "pt" && it.locale.country == "BR" && !it.isNetworkConnectionRequired }
+                        ?.maxByOrNull { it.quality }
+                        ?.let { tts.voice = it }
+                } catch (_: Exception) {}
                 tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) {
-                        if (utteranceId == PERGUNTA) principal.post { aoTerminarPergunta?.invoke() }
-                    }
+                    override fun onDone(utteranceId: String?) = terminou(utteranceId)
                     @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {}
+                    override fun onError(utteranceId: String?) = terminou(utteranceId)
+                    override fun onError(utteranceId: String?, errorCode: Int) = terminou(utteranceId)
                 })
                 pronto = true
-                pendente?.let { (texto, id) -> falar(texto, id) }
+                pendente?.let { (texto, id) -> tts.speak(texto, TextToSpeech.QUEUE_FLUSH, null, id) }
+                pendente = null
+            } else {
+                falhou = true
+                pendente?.let { terminou(it.second) }
                 pendente = null
             }
         }
     }
 
-    fun falar(texto: String, id: String = AVISO) {
-        val limpo = texto.replace("–", ",").replace("nº", "número")
-        if (!pronto) { pendente = limpo to id; return }
-        tts.speak(limpo, TextToSpeech.QUEUE_FLUSH, null, id)
+    private fun terminou(id: String?) {
+        val f = id?.let { aoTerminar.remove(it) } ?: return
+        principal.post { f() }
     }
 
-    fun perguntar(texto: String) = falar(texto, PERGUNTA)
+    /** Fala o texto. [depois] é chamado quando terminar de falar. */
+    fun falar(texto: String, depois: (() -> Unit)? = null) {
+        val limpo = texto.replace("–", ",").replace("nº", "número")
+        val id = "fala${contador++}"
+        if (depois != null) aoTerminar[id] = depois
+        when {
+            falhou -> terminou(id)
+            !pronto -> {
+                pendente?.let { terminou(it.second) }
+                pendente = limpo to id
+            }
+            else -> {
+                // O que estava falando é cortado: libera quem esperava por ele
+                aoTerminar.keys.filter { it != id }.forEach { terminou(it) }
+                tts.speak(limpo, TextToSpeech.QUEUE_FLUSH, null, id)
+            }
+        }
+    }
 
     fun parar() {
         if (pronto) tts.stop()
     }
 
-    fun fechar() {
-        try { tts.shutdown() } catch (_: Exception) {}
-    }
-
     companion object {
-        const val AVISO = "aviso"
-        const val PERGUNTA = "pergunta"
+        @Volatile private var instancia: Fala? = null
+        fun de(ctx: Context): Fala = instancia ?: synchronized(this) {
+            instancia ?: Fala(ctx.applicationContext).also { instancia = it }
+        }
     }
 }
 
 /** Botão do microfone + janelas de confirmação e resposta. Fica por cima de todas as telas. */
 @Composable
-fun ControleVoz(vm: EstoqueViewModel, mostrarBotao: Boolean, modifier: Modifier = Modifier) {
+fun ControleVoz(
+    vm: EstoqueViewModel,
+    mostrarBotao: Boolean,
+    modifier: Modifier = Modifier,
+    /** Abre o microfone assim que aparece (botão da tela inicial). */
+    abrirAoIniciar: Boolean = false,
+    /** Chamado quando não tem mais nada para ouvir nem mostrar (fecha a janela do botão). */
+    aoTerminar: (() -> Unit)? = null,
+) {
+    var ouvindo by remember { mutableStateOf(false) }
+    var iniciou by remember { mutableStateOf(false) }
     val ouvir = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        ouvindo = false
         val alternativas = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).orEmpty()
         if (r.resultCode == Activity.RESULT_OK && alternativas.isNotEmpty()) vm.ouviu(alternativas)
     }
 
     fun abrirMicrofone(dica: String) {
         vm.fala.parar()
+        iniciou = true
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
@@ -107,9 +171,22 @@ fun ControleVoz(vm: EstoqueViewModel, mostrarBotao: Boolean, modifier: Modifier 
             putExtra(RecognizerIntent.EXTRA_PROMPT, dica)
         }
         try {
+            ouvindo = true
             ouvir.launch(intent)
         } catch (e: ActivityNotFoundException) {
+            ouvindo = false
             vm.aviso = "Este celular não tem reconhecimento de voz. Instale ou atualize o app Google."
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (abrirAoIniciar) abrirMicrofone(dicaDaTela(vm))
+    }
+
+    // Janela do botão da tela inicial: fecha quando não sobrou nada para fazer
+    LaunchedEffect(iniciou, ouvindo, vm.vozPendente, vm.vozResposta, vm.pedirEscuta) {
+        if (aoTerminar != null && iniciou && !ouvindo && vm.vozPendente == null && vm.vozResposta == null && !vm.pedirEscuta) {
+            aoTerminar()
         }
     }
 

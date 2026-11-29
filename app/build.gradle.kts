@@ -12,8 +12,10 @@ android {
         applicationId = "com.marck.estoque"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.1"
+        versionCode = 13
+        versionName = "2.2"
+        // Só celulares (ARM): deixa o APK menor
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // Assinatura fixa: as próximas versões instalam por cima sem perder os dados
@@ -71,6 +73,9 @@ dependencies {
 
     // Gerar o QR code da etiqueta
     implementation("com.google.zxing:core:3.5.3")
+    // Bot: ouvir o nome "Bot" sem internet
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
     // Imprimir etiqueta
     implementation("androidx.print:print:1.0.0")
 }

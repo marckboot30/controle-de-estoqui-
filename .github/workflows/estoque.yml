@@ -20,8 +20,28 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+      - name: Baixar a voz offline do Bot (Vosk, português)
+        run: |
+          curl -sSL --retry 3 -o modelo.zip https://alphacephei.com/vosk/models/vosk-model-small-pt-0.3.zip
+          unzip -q modelo.zip
+          mkdir -p app/src/main/assets
+          rm -rf app/src/main/assets/model-pt
+          mv vosk-model-small-pt-0.3 app/src/main/assets/model-pt
+          echo "small-pt-0.3" > app/src/main/assets/model-pt/versao
+          ls app/src/main/assets/model-pt
       - name: Compilar APK
-        run: gradle assembleRelease --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+      - name: Publicar o erro do build (para corrigir)
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: erro-build-${{ github.run_number }}
+          name: Erro no build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          files: build.log
       - run: cp app/build/outputs/apk/release/app-release.apk Estoque.apk
       - name: Publicar para baixar no celular
         uses: softprops/action-gh-release@v2

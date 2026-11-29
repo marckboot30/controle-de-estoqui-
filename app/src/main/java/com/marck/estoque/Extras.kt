@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
@@ -75,6 +76,9 @@ internal fun TelaMais(vm: EstoqueViewModel) {
         }
         ItemMenu(Icons.Filled.Mic, "Comandos de voz", "O que falar no microfone laranja") {
             vm.ir(Tela.AjudaVoz)
+        }
+        ItemMenu(Icons.Filled.SmartToy, "Bot", "Botão na tela inicial e chamar pelo nome com o app fechado") {
+            vm.ir(Tela.ConfigBot)
         }
         ItemMenu(Icons.Filled.Save, "Backup", "Salvar ou restaurar os dados do estoque") {
             vm.ir(Tela.Backup)

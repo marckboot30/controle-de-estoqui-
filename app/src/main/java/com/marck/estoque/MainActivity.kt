@@ -1,11 +1,14 @@
 package com.marck.estoque
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewmodel.compose.viewModel
 
@@ -20,8 +23,28 @@ object Cores {
 }
 
 class MainActivity : ComponentActivity() {
+    /** Tela pedida pelo botão da tela inicial ("abre o histórico"). */
+    private val destino = mutableStateOf<Destino?>(null)
+
+    private fun lerDestino(i: Intent?) {
+        val nome = i?.getStringExtra(EXTRA_DESTINO) ?: return
+        destino.value = Destino.entries.firstOrNull { it.name == nome }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        lerDestino(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // O Bot só pode ligar o microfone em segundo plano a partir do app aberto
+        Bot.iniciarSeLigado(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lerDestino(intent)
         enableEdgeToEdge()
         setContent {
             MaterialTheme(
@@ -36,8 +59,17 @@ class MainActivity : ComponentActivity() {
                     surface = Color.White,
                 )
             ) {
-                App(viewModel())
+                val vm: EstoqueViewModel = viewModel()
+                val d = destino.value
+                LaunchedEffect(d) {
+                    if (d != null) { vm.irPara(d); destino.value = null }
+                }
+                App(vm)
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_DESTINO = "destino"
     }
 }

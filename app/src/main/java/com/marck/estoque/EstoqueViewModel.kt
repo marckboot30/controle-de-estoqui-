@@ -24,13 +24,14 @@ sealed interface Tela {
     data object Relatorio : Tela
     data object Conferencia : Tela
     data object AjudaVoz : Tela
+    data object ConfigBot : Tela
 }
 
 class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
-    private val armazem = Armazem(File(app.filesDir, "estoque.json"))
+    init { Banco.iniciar(app) }
 
-    var dados by mutableStateOf(armazem.carregar())
-        private set
+    /** Os dados ficam num lugar só, para o app, o botão da tela inicial e o Bot verem o mesmo estoque. */
+    val dados: Dados get() = Banco.dados
     var pilha by mutableStateOf(listOf<Tela>(Tela.Estoque))
         private set
     var aviso by mutableStateOf<String?>(null)
@@ -46,7 +47,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     var conferidos by mutableStateOf(setOf<String>())
 
     // ---------- Voz ----------
-    val fala = Fala(app)
+    val fala = Fala.de(app)
     /** Ação entendida pela voz, esperando o "Confirma?". */
     var vozPendente by mutableStateOf<Acao?>(null)
         private set
@@ -58,14 +59,17 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     /** Pede para a tela abrir o microfone (depois de perguntar "Confirma?"). */
     var pedirEscuta by mutableStateOf(false)
     private var tentativasSimNao = 0
+    /** true quando usado pelo botão da tela inicial ou pelo Bot (sem as telas do app). */
+    var semTela = false
+    /** Pedido para abrir o app numa tela (vindo do botão da tela inicial). */
+    var destinoExterno by mutableStateOf<Destino?>(null)
 
     init {
         fazerBackupAutomatico()
-        fala.aoTerminarPergunta = { if (vozPendente != null) pedirEscuta = true }
     }
 
-    override fun onCleared() {
-        fala.fechar()
+    private fun perguntar(texto: String) {
+        fala.falar(texto) { if (vozPendente != null) pedirEscuta = true }
     }
 
     fun ouviu(alternativas: List<String>) {
@@ -74,7 +78,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
             when (Interprete.simOuNao(alternativas)) {
                 true -> executarVoz(pendente)
                 false -> cancelarVoz()
-                null -> if (++tentativasSimNao < 2) fala.perguntar("Não entendi. Fale sim ou não.")
+                null -> if (++tentativasSimNao < 2) perguntar("Não entendi. Fale sim ou não.")
                         else fala.falar("Toque em confirmar ou cancelar.")
             }
             return
@@ -84,11 +88,14 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         when (val r = Interprete.interpretar(alternativas, dados, palletAberto, ultimaMistura)) {
             is Resultado.Ok -> when (val a = r.acao) {
                 is Acao.Responder -> responder(a.descricao)
-                is Acao.Navegar -> { navegar(a.destino); fala.falar(a.descricao) }
+                is Acao.Navegar -> {
+                    if (semTela) destinoExterno = a.destino else irPara(a.destino)
+                    fala.falar(a.descricao)
+                }
                 else -> {
                     tentativasSimNao = 0
                     vozPendente = a
-                    fala.perguntar(a.descricao + ". Confirma?")
+                    perguntar(a.descricao + ". Confirma?")
                 }
             }
             is Resultado.Duvida -> responder(r.mensagem)
@@ -115,7 +122,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         fala.falar("Cancelado.")
     }
 
-    private fun navegar(d: Destino) {
+    fun irPara(d: Destino) {
         when (d) {
             Destino.ESTOQUE -> abrirAba(Tela.Estoque)
             Destino.ESCANEAR -> abrirAba(Tela.Escanear)
@@ -133,45 +140,49 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         if ((tela as? Tela.DetalhePallet)?.palletId == palletId) trocar(t) else ir(t)
     }
 
-    fun executarVoz(a: Acao) {
+    /** Faz a ação confirmada e fala o resultado. [aoTerminar] é chamado quando acabar de falar. */
+    fun executarVoz(a: Acao, aoTerminar: (() -> Unit)? = null) {
         vozPendente = null
         pedirEscuta = false
-        when (a) {
+        val dentroDoPallet = { id: Long -> (tela as? Tela.DetalhePallet)?.palletId == id }
+        val msg: String = when (a) {
             is Acao.Entrada -> {
                 val p = criarPallet(a.materialId, a.peso)
                 val m = material(a.materialId)
-                fala.falar("Pronto. ${m?.nome ?: ""} pallet número ${p.numero} cadastrado com ${kg(p.pesoAtual)}. Imprima a etiqueta.")
                 aviso = "${m?.titulo ?: ""} ${p.rotulo} cadastrado"
-                ir(Tela.Etiqueta(p.id, nova = true))
+                if (!semTela) ir(Tela.Etiqueta(p.id, nova = true))
+                "Pronto. ${m?.nome ?: ""} pallet número ${p.numero} cadastrado com ${kg(p.pesoAtual)}. " +
+                    if (semTela) "Abra o app pra imprimir a etiqueta." else "Imprima a etiqueta."
             }
             is Acao.Retirar -> {
                 retirar(a.palletId, a.mistura)
-                mostrarFeito(a.palletId, "Removido para a mistura")
-                fala.falar("Pronto. " + (aviso ?: "Removido para a mistura."))
+                if (!semTela) mostrarFeito(a.palletId, "Removido para a mistura")
+                "Pronto. " + (aviso ?: "Removido para a mistura.")
             }
             is Acao.Retornar -> {
                 retornar(a.palletId, a.sobra)
-                mostrarFeito(a.palletId, "Voltou pro estoque")
-                fala.falar("Pronto. " + (aviso ?: "Voltou pro estoque."))
+                if (!semTela) mostrarFeito(a.palletId, "Voltou pro estoque")
+                "Pronto. " + (aviso ?: "Voltou pro estoque.")
             }
             is Acao.Acabou -> {
                 acabou(a.palletId)
-                mostrarFeito(a.palletId, "Pallet finalizado (usou tudo)")
-                fala.falar("Pronto. " + (aviso ?: "Pallet finalizado."))
+                if (!semTela) mostrarFeito(a.palletId, "Pallet finalizado (usou tudo)")
+                "Pronto. " + (aviso ?: "Pallet finalizado.")
             }
             is Acao.Ajustar -> {
                 ajustar(a.palletId, a.peso)
-                fala.falar("Pronto. " + (aviso ?: "Peso atualizado."))
-                if ((tela as? Tela.DetalhePallet)?.palletId != a.palletId) ir(Tela.DetalhePallet(a.palletId))
+                if (!semTela && !dentroDoPallet(a.palletId)) ir(Tela.DetalhePallet(a.palletId))
+                "Pronto. " + (aviso ?: "Peso atualizado.")
             }
             is Acao.Desfazer -> {
                 desfazer(a.palletId)
-                fala.falar("Pronto. " + (aviso ?: "Desfeito."))
-                if ((tela as? Tela.DetalhePallet)?.palletId != a.palletId) ir(Tela.DetalhePallet(a.palletId))
+                if (!semTela && !dentroDoPallet(a.palletId)) ir(Tela.DetalhePallet(a.palletId))
+                "Pronto. " + (aviso ?: "Desfeito.")
             }
-            is Acao.Responder -> responder(a.descricao)
-            is Acao.Navegar -> navegar(a.destino)
+            is Acao.Responder -> a.descricao
+            is Acao.Navegar -> { if (!semTela) irPara(a.destino); a.descricao }
         }
+        fala.falar(msg, aoTerminar)
     }
 
     /** Uma vez por dia salva uma cópia em Documentos/Estoque (fica no celular mesmo se desinstalar o app). */
@@ -197,8 +208,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         dados.movimentos.filter { it.palletId == palletId }.sortedByDescending { it.data }
 
     private fun salvar(novo: Dados) {
-        dados = novo
-        armazem.salvar(novo)
+        Banco.salvar(novo)
     }
 
     private fun agora() = System.currentTimeMillis()
