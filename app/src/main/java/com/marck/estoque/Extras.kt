@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.TableChart
@@ -71,6 +72,9 @@ internal fun TelaMais(vm: EstoqueViewModel) {
         }
         ItemMenu(Icons.Filled.FactCheck, "Conferência do estoque", "Escaneie os pallets do galpão e veja o que falta") {
             vm.ir(Tela.Conferencia)
+        }
+        ItemMenu(Icons.Filled.Mic, "Comandos de voz", "O que falar no microfone laranja") {
+            vm.ir(Tela.AjudaVoz)
         }
         ItemMenu(Icons.Filled.Save, "Backup", "Salvar ou restaurar os dados do estoque") {
             vm.ir(Tela.Backup)

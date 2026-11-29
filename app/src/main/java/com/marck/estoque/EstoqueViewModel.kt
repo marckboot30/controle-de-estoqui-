@@ -23,6 +23,7 @@ sealed interface Tela {
     data object Mais : Tela
     data object Relatorio : Tela
     data object Conferencia : Tela
+    data object AjudaVoz : Tela
 }
 
 class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
@@ -44,8 +45,133 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     /** Códigos lidos na conferência em andamento. */
     var conferidos by mutableStateOf(setOf<String>())
 
+    // ---------- Voz ----------
+    val fala = Fala(app)
+    /** Ação entendida pela voz, esperando o "Confirma?". */
+    var vozPendente by mutableStateOf<Acao?>(null)
+        private set
+    /** Resposta de uma pergunta ou dúvida, mostrada numa janela. */
+    var vozResposta by mutableStateOf<String?>(null)
+        private set
+    var vozOuvido by mutableStateOf("")
+        private set
+    /** Pede para a tela abrir o microfone (depois de perguntar "Confirma?"). */
+    var pedirEscuta by mutableStateOf(false)
+    private var tentativasSimNao = 0
+
     init {
         fazerBackupAutomatico()
+        fala.aoTerminarPergunta = { if (vozPendente != null) pedirEscuta = true }
+    }
+
+    override fun onCleared() {
+        fala.fechar()
+    }
+
+    fun ouviu(alternativas: List<String>) {
+        val pendente = vozPendente
+        if (pendente != null) {
+            when (Interprete.simOuNao(alternativas)) {
+                true -> executarVoz(pendente)
+                false -> cancelarVoz()
+                null -> if (++tentativasSimNao < 2) fala.perguntar("Não entendi. Fale sim ou não.")
+                        else fala.falar("Toque em confirmar ou cancelar.")
+            }
+            return
+        }
+        vozOuvido = alternativas.first()
+        val palletAberto = (tela as? Tela.DetalhePallet)?.palletId
+        when (val r = Interprete.interpretar(alternativas, dados, palletAberto, ultimaMistura)) {
+            is Resultado.Ok -> when (val a = r.acao) {
+                is Acao.Responder -> responder(a.descricao)
+                is Acao.Navegar -> { navegar(a.destino); fala.falar(a.descricao) }
+                else -> {
+                    tentativasSimNao = 0
+                    vozPendente = a
+                    fala.perguntar(a.descricao + ". Confirma?")
+                }
+            }
+            is Resultado.Duvida -> responder(r.mensagem)
+            Resultado.NaoEntendi -> {
+                vozResposta = "Não entendi esse comando. Veja exemplos em Mais opções → Comandos de voz."
+                fala.falar("Não entendi. Tente de novo.")
+            }
+        }
+    }
+
+    private fun responder(texto: String) {
+        vozResposta = texto
+        fala.falar(texto)
+    }
+
+    fun fecharResposta() {
+        vozResposta = null
+        fala.parar()
+    }
+
+    fun cancelarVoz() {
+        vozPendente = null
+        pedirEscuta = false
+        fala.falar("Cancelado.")
+    }
+
+    private fun navegar(d: Destino) {
+        when (d) {
+            Destino.ESTOQUE -> abrirAba(Tela.Estoque)
+            Destino.ESCANEAR -> abrirAba(Tela.Escanear)
+            Destino.NOVO -> abrirAba(Tela.NovoPallet())
+            Destino.HISTORICO -> abrirAba(Tela.Historico)
+            Destino.RELATORIO -> ir(Tela.Relatorio)
+            Destino.CONFERENCIA -> ir(Tela.Conferencia)
+            Destino.AJUDA -> ir(Tela.AjudaVoz)
+        }
+    }
+
+    /** Mostra a tela de "feito": troca a tela do pallet se ela estiver aberta. */
+    private fun mostrarFeito(palletId: Long, mensagem: String) {
+        val t = Tela.Feito(palletId, mensagem)
+        if ((tela as? Tela.DetalhePallet)?.palletId == palletId) trocar(t) else ir(t)
+    }
+
+    fun executarVoz(a: Acao) {
+        vozPendente = null
+        pedirEscuta = false
+        when (a) {
+            is Acao.Entrada -> {
+                val p = criarPallet(a.materialId, a.peso)
+                val m = material(a.materialId)
+                fala.falar("Pronto. ${m?.nome ?: ""} pallet número ${p.numero} cadastrado com ${kg(p.pesoAtual)}. Imprima a etiqueta.")
+                aviso = "${m?.titulo ?: ""} ${p.rotulo} cadastrado"
+                ir(Tela.Etiqueta(p.id, nova = true))
+            }
+            is Acao.Retirar -> {
+                retirar(a.palletId, a.mistura)
+                mostrarFeito(a.palletId, "Removido para a mistura")
+                fala.falar("Pronto. " + (aviso ?: "Removido para a mistura."))
+            }
+            is Acao.Retornar -> {
+                retornar(a.palletId, a.sobra)
+                mostrarFeito(a.palletId, "Voltou pro estoque")
+                fala.falar("Pronto. " + (aviso ?: "Voltou pro estoque."))
+            }
+            is Acao.Acabou -> {
+                acabou(a.palletId)
+                mostrarFeito(a.palletId, "Pallet finalizado (usou tudo)")
+                fala.falar("Pronto. " + (aviso ?: "Pallet finalizado."))
+            }
+            is Acao.Ajustar -> {
+                ajustar(a.palletId, a.peso)
+                fala.falar("Pronto. " + (aviso ?: "Peso atualizado."))
+                if ((tela as? Tela.DetalhePallet)?.palletId != a.palletId) ir(Tela.DetalhePallet(a.palletId))
+            }
+            is Acao.Desfazer -> {
+                desfazer(a.palletId)
+                fala.falar("Pronto. " + (aviso ?: "Desfeito."))
+                if ((tela as? Tela.DetalhePallet)?.palletId != a.palletId) ir(Tela.DetalhePallet(a.palletId))
+            }
+            is Acao.Responder -> responder(a.descricao)
+            is Acao.Navegar -> navegar(a.destino)
+        }
     }
 
     /** Uma vez por dia salva uma cópia em Documentos/Estoque (fica no celular mesmo se desinstalar o app). */

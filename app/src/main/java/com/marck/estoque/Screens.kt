@@ -149,7 +149,13 @@ fun App(vm: EstoqueViewModel) {
                 Tela.Mais -> TelaMais(vm)
                 Tela.Relatorio -> TelaRelatorio(vm)
                 Tela.Conferencia -> TelaConferencia(vm)
+                Tela.AjudaVoz -> TelaAjudaVoz(vm)
             }
+            ControleVoz(
+                vm,
+                mostrarBotao = vm.tela !is Tela.Escanear && vm.tela !is Tela.Conferencia,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+            )
         }
     }
 }
