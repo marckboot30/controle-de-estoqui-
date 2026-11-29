@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Keyboard
@@ -516,36 +517,99 @@ private fun BotaoRedondo(icone: ImageVector, rotulo: String, aoClicar: () -> Uni
 // Novo pallet
 // =====================================================================
 
+private enum class Alvo(val rotulo: String) { MATERIAL("Material"), FORNECEDOR("Fornecedor"), CODIGO("Código") }
+
 @Composable
 private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
+    val ctx = LocalContext.current
     val materiais = vm.dados.materiais.sortedWith(compareBy({ it.nome.lowercase() }, { it.fornecedor.lowercase() }))
     var selecionado by remember(materialInicial) { mutableStateOf(materialInicial) }
     var novo by remember { mutableStateOf(materiais.isEmpty()) }
     var nome by remember { mutableStateOf("") }
     var fornecedor by remember { mutableStateOf("") }
+    var codigoProduto by remember { mutableStateOf("") }
     var peso by remember { mutableStateOf("") }
+    var sacos by remember { mutableStateOf("") }
+    var kgSaco by remember { mutableStateOf("25") }
     var busca by remember { mutableStateOf("") }
+    var linhas by remember { mutableStateOf<List<String>>(emptyList()) }
+    var alvo by remember { mutableStateOf(Alvo.MATERIAL) }
+    var lendo by remember { mutableStateOf(false) }
+
+    // ---- Foto da etiqueta do produto ----
+    val fotoUri = remember {
+        val pasta = File(ctx.cacheDir, "fotos").apply { mkdirs() }
+        androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".arquivos", File(pasta, "etiqueta-produto.jpg"))
+    }
+    val tirarFoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (!ok) return@rememberLauncherForActivityResult
+        lendo = true
+        lerTextoDeImagem(ctx, fotoUri) { lidas ->
+            lendo = false
+            if (lidas.isNullOrEmpty()) {
+                vm.aviso = "Não consegui ler o texto. Tente com mais luz e mais perto."
+                return@lerTextoDeImagem
+            }
+            val tudo = normalizar(lidas.joinToString(" "))
+            // 1) Já conhece esse produto pelo código da etiqueta? Seleciona direto.
+            val conhecido = vm.dados.materiais.firstOrNull {
+                normalizar(it.codigoProduto).length >= 3 && tudo.contains(normalizar(it.codigoProduto))
+            }
+            if (conhecido != null) {
+                novo = false
+                selecionado = conhecido.id
+                linhas = emptyList()
+                vm.aviso = "Reconhecido: ${conhecido.titulo}"
+            } else {
+                // 2) Produto novo: mostra o texto lido para tocar e preencher
+                novo = true
+                selecionado = null
+                linhas = lidas.take(40)
+                vm.dados.materiais.map { it.fornecedor }.distinctBy { it.lowercase() }
+                    .firstOrNull { normalizar(it).length >= 2 && tudo.contains(normalizar(it)) }
+                    ?.let { fornecedor = it }
+                alvo = Alvo.MATERIAL
+            }
+        }
+    }
+    val pedirCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) tirarFoto.launch(fotoUri) else vm.aviso = "Sem permissão da câmera"
+    }
+    val fotografar = {
+        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            tirarFoto.launch(fotoUri)
+        } else {
+            pedirCamera.launch(Manifest.permission.CAMERA)
+        }
+    }
 
     Pagina {
         Cabecalho("Novo pallet")
         Text(
-            "Escolha o material, pese o pallet e gere a etiqueta.",
+            "Escolha o produto (ou fotografe a etiqueta dele), informe o peso e gere a etiqueta.",
             color = Cores.Cinza, modifier = Modifier.padding(horizontal = 16.dp),
         )
+        Spacer(Modifier.height(12.dp))
+        BotaoSecundario(if (lendo) "Lendo a etiqueta…" else "Fotografar etiqueta do produto", Icons.Filled.PhotoCamera) {
+            if (!lendo) fotografar()
+        }
         Spacer(Modifier.height(16.dp))
-        Titulo("1. Material e fornecedor")
+        Titulo("1. Produto e fornecedor")
 
         if (!novo) {
             if (materiais.size > 6) {
                 OutlinedTextField(
                     value = busca, onValueChange = { busca = it },
-                    label = { Text("Buscar material") }, singleLine = true,
+                    label = { Text("Buscar produto") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
                 Spacer(Modifier.height(8.dp))
             }
             materiais
-                .filter { busca.isBlank() || it.titulo.contains(busca.trim(), ignoreCase = true) }
+                .filter {
+                    busca.isBlank() || it.titulo.contains(busca.trim(), ignoreCase = true) ||
+                        it.codigoProduto.contains(busca.trim(), ignoreCase = true)
+                }
                 .forEach { m -> OpcaoMaterial(m, selecionado == m.id) { selecionado = m.id } }
             Spacer(Modifier.height(4.dp))
             TextButton(
@@ -554,12 +618,72 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
             ) {
                 Icon(Icons.Filled.Add, null)
                 Spacer(Modifier.width(4.dp))
-                Text("Material ou fornecedor novo")
+                Text("Produto ou fornecedor novo")
             }
         } else {
+            if (linhas.isNotEmpty()) {
+                Text(
+                    "Toque no texto lido da etiqueta para preencher:",
+                    fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Row(
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Alvo.entries.forEach { a ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (alvo == a) Cores.Verde else Cores.CinzaClaro,
+                            modifier = Modifier.clickable { alvo = a },
+                        ) {
+                            Text(
+                                a.rotulo,
+                                color = if (alvo == a) Color.White else Color.Black,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .border(1.dp, Cores.CinzaClaro, RoundedCornerShape(12.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    linhas.forEach { linha ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.White,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, Cores.CinzaClaro, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    when (alvo) {
+                                        Alvo.MATERIAL -> nome = linha
+                                        Alvo.FORNECEDOR -> fornecedor = linha
+                                        Alvo.CODIGO -> codigoProduto = linha
+                                    }
+                                    // Passa para o próximo campo vazio
+                                    alvo = when {
+                                        nome.isBlank() -> Alvo.MATERIAL
+                                        fornecedor.isBlank() -> Alvo.FORNECEDOR
+                                        codigoProduto.isBlank() -> Alvo.CODIGO
+                                        else -> alvo
+                                    }
+                                },
+                        ) {
+                            Text(linha, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             OutlinedTextField(
                 value = nome, onValueChange = { nome = it },
-                label = { Text("Material (ex.: PP preto, Margarina)") }, singleLine = true,
+                label = { Text("Produto (ex.: PP preto, Pigmento laranja)") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
@@ -570,7 +694,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
-            val sugestoes = (materiais.map { it.fornecedor } ).distinctBy { it.lowercase() }
+            val sugestoes = materiais.map { it.fornecedor }.distinctBy { it.lowercase() }
             if (sugestoes.isNotEmpty()) {
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -586,24 +710,64 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                         }
                     }
                 }
+            } else {
+                Spacer(Modifier.height(8.dp))
             }
+            OutlinedTextField(
+                value = codigoProduto, onValueChange = { codigoProduto = it },
+                label = { Text("Código do produto na etiqueta (opcional)") }, singleLine = true,
+                supportingText = { Text("Com ele, da próxima vez a foto já reconhece o produto") },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
             if (materiais.isNotEmpty()) {
-                TextButton(onClick = { novo = false }, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Text("Escolher da lista")
-                }
+                TextButton(
+                    onClick = { novo = false; linhas = emptyList() },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                ) { Text("Escolher da lista") }
             }
         }
 
         Spacer(Modifier.height(16.dp))
-        Titulo("2. Peso do pallet")
-        CampoPeso(peso, "Peso na balança") { peso = it }
+        Titulo("2. Quanto chegou")
+        CampoPeso(peso, "Peso total") { peso = it; sacos = "" }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Ou calcule por sacos:",
+            color = Cores.Cinza, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            fun recalcular() {
+                val q = lerNumero(sacos)
+                val k = lerNumero(kgSaco)
+                if (q != null && k != null) peso = numeroCampo(q * k)
+            }
+            OutlinedTextField(
+                value = sacos,
+                onValueChange = { v -> sacos = v.filter { it.isDigit() }; recalcular() },
+                label = { Text("Sacos") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f),
+            )
+            Text("×", fontSize = 20.sp)
+            OutlinedTextField(
+                value = kgSaco,
+                onValueChange = { v -> kgSaco = v.filter { it.isDigit() || it == ',' || it == '.' }; recalcular() },
+                label = { Text("kg por saco") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.weight(1f),
+            )
+        }
         Spacer(Modifier.height(24.dp))
 
         val pesoNum = lerNumero(peso)
         val pronto = pesoNum != null && pesoNum > 0 &&
             (if (novo) nome.isNotBlank() && fornecedor.isNotBlank() else selecionado != null)
         BotaoGrande("Gerar etiqueta", Icons.Filled.QrCode, habilitado = pronto) {
-            val mId = if (novo) vm.criarMaterial(nome, fornecedor).id else selecionado
+            val mId = if (novo) vm.criarMaterial(nome, fornecedor, codigoProduto).id else selecionado
             if (mId != null && pesoNum != null) {
                 val p = vm.criarPallet(mId, pesoNum)
                 vm.ir(Tela.Etiqueta(p.id, nova = true))
@@ -636,7 +800,10 @@ private fun OpcaoMaterial(m: Material, marcado: Boolean, aoClicar: () -> Unit) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(m.nome, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                Text(m.fornecedor, color = Cores.Cinza, fontSize = 14.sp)
+                Text(
+                    m.fornecedor + if (m.codigoProduto.isNotBlank()) " · Cód. ${m.codigoProduto}" else "",
+                    color = Cores.Cinza, fontSize = 14.sp,
+                )
             }
             if (marcado) Icon(Icons.Filled.CheckCircle, null, tint = Cores.Verde)
         }

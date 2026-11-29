@@ -117,3 +117,24 @@ fun lerQrDeImagem(ctx: android.content.Context, uri: android.net.Uri, resultado:
         .addOnFailureListener { resultado(null) }
         .addOnCompleteListener { leitor.close() }
 }
+
+/** Lê o texto de uma foto (etiqueta do produto). Devolve as linhas, ou null se falhar. */
+fun lerTextoDeImagem(ctx: android.content.Context, uri: android.net.Uri, resultado: (List<String>?) -> Unit) {
+    val entrada = try {
+        InputImage.fromFilePath(ctx, uri)
+    } catch (e: Exception) {
+        resultado(null); return
+    }
+    val leitor = com.google.mlkit.vision.text.TextRecognition.getClient(
+        com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+    )
+    leitor.process(entrada)
+        .addOnSuccessListener { texto ->
+            val linhas = texto.textBlocks.flatMap { b -> b.lines.map { it.text.trim() } }
+                .filter { it.length >= 2 }
+                .distinct()
+            resultado(linhas)
+        }
+        .addOnFailureListener { resultado(null) }
+        .addOnCompleteListener { leitor.close() }
+}

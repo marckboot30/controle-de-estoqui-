@@ -51,12 +51,19 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     private fun agora() = System.currentTimeMillis()
 
     // ---------- Cadastro ----------
-    fun criarMaterial(nome: String, fornecedor: String): Material {
+    fun criarMaterial(nome: String, fornecedor: String, codigoProduto: String = ""): Material {
         val n = nome.trim()
         val f = fornecedor.trim()
-        dados.materiais.firstOrNull { it.nome.equals(n, true) && it.fornecedor.equals(f, true) }
-            ?.let { return it }
-        val m = Material(dados.proximoId, n, f, siglaPara(n, f, dados.materiais.map { it.sigla }))
+        val c = codigoProduto.trim()
+        dados.materiais.firstOrNull { it.nome.equals(n, true) && it.fornecedor.equals(f, true) }?.let { existente ->
+            if (c.isNotEmpty() && existente.codigoProduto.isBlank()) {
+                val atualizado = existente.copy(codigoProduto = c)
+                salvar(dados.copy(materiais = dados.materiais.map { if (it.id == existente.id) atualizado else it }))
+                return atualizado
+            }
+            return existente
+        }
+        val m = Material(dados.proximoId, n, f, siglaPara(n, f, dados.materiais.map { it.sigla }), c)
         salvar(dados.copy(materiais = dados.materiais + m, proximoId = dados.proximoId + 1))
         return m
     }

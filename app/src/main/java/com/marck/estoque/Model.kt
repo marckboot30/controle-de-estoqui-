@@ -9,7 +9,14 @@ import java.util.Date
 import java.util.Locale
 
 /** Material de um fornecedor, cadastrado só uma vez. Ex.: "PP preto" da "Vitaciclo". */
-data class Material(val id: Long, val nome: String, val fornecedor: String, val sigla: String = "") {
+data class Material(
+    val id: Long,
+    val nome: String,
+    val fornecedor: String,
+    val sigla: String = "",
+    /** Código do produto que vem na etiqueta do fornecedor (opcional). */
+    val codigoProduto: String = "",
+) {
     val titulo: String get() = "$nome – $fornecedor"
 }
 
@@ -88,7 +95,7 @@ data class Dados(
         put("proximoPallet", proximoPallet)
         put("materiais", JSONArray().apply {
             materiais.forEach {
-                put(JSONObject().put("id", it.id).put("nome", it.nome).put("fornecedor", it.fornecedor).put("sigla", it.sigla))
+                put(JSONObject().put("id", it.id).put("nome", it.nome).put("fornecedor", it.fornecedor).put("sigla", it.sigla).put("codigoProduto", it.codigoProduto))
             }
         })
         put("pallets", JSONArray().apply {
@@ -130,7 +137,7 @@ data class Dados(
                 val nome = it.getString("nome")
                 val forn = it.getString("fornecedor")
                 val sigla = it.optString("sigla", "").ifBlank { siglaPara(nome, forn, mats.map { m -> m.sigla }) }
-                mats += Material(it.getLong("id"), nome, forn, sigla)
+                mats += Material(it.getLong("id"), nome, forn, sigla, it.optString("codigoProduto", ""))
             }
             val pals = o.getJSONArray("pallets").objetos().map {
                 Pallet(
@@ -245,3 +252,11 @@ fun lerNumero(s: String): Double? {
 
 fun dataHora(ms: Long): String = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR")).format(Date(ms))
 fun dataCurta(ms: Long): String = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date(ms))
+
+/** Para comparar textos lidos da foto: maiúsculo, sem acento, só letras e números. */
+fun normalizar(t: String): String = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD)
+    .replace(Regex("\\p{M}"), "").uppercase().filter { it.isLetterOrDigit() }
+
+/** 500.0 -> "500" · 512.5 -> "512,5" (para preencher campos). */
+fun numeroCampo(v: Double): String =
+    if (v % 1.0 == 0.0) v.toLong().toString() else String.format(Locale("pt", "BR"), "%.2f", v).trimEnd('0').trimEnd(',')

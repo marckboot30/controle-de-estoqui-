@@ -12,8 +12,8 @@ android {
         applicationId = "com.marck.estoque"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
 
     // Assinatura fixa: as próximas versões instalam por cima sem perder os dados
@@ -66,6 +66,8 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // Ler o texto da etiqueta do produto (sem internet)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     // Gerar o QR code da etiqueta
     implementation("com.google.zxing:core:3.5.3")
