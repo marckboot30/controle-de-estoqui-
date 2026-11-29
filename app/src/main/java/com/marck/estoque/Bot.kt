@@ -221,7 +221,14 @@ class BotServico : Service() {
     private val ouvinteNome = object : org.vosk.android.RecognitionListener {
         override fun onPartialResult(hypothesis: String?) {}
         override fun onResult(hypothesis: String?) {
-            if (hypothesis != null && chamouOBot(hypothesis)) principal.post { acordou() }
+            if (hypothesis == null) return
+            if (chamouOBot(hypothesis)) {
+                principal.post { acordou() }
+            } else {
+                // Mostra o que ouviu, para ajustar o nome se ele não acordar
+                val texto = try { JSONObject(hypothesis).optString("text") } catch (_: Exception) { "" }
+                if (texto.isNotBlank()) principal.post { avisar("Diga \"Bot\" · ouvi: \"${texto.take(40)}\"") }
+            }
         }
         override fun onFinalResult(hypothesis: String?) {}
         override fun onError(exception: Exception?) {
