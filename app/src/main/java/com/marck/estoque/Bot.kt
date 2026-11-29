@@ -38,10 +38,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +71,39 @@ object Bot {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("bot", Context.MODE_PRIVATE)
 
     fun ligado(ctx: Context) = prefs(ctx).getBoolean("ligado", false)
+
+    /** Como chamar o Bot (dá pra trocar). */
+    fun nome(ctx: Context): String = prefs(ctx).getString("nome", null)?.takeIf { it.isNotBlank() } ?: "Bot"
+
+    fun mudarNome(ctx: Context, novo: String) {
+        prefs(ctx).edit().putString("nome", novo.trim()).remove("aprendidas").apply()
+    }
+
+    /** Como a voz offline escreveu o nome quando você treinou (ex.: "body"). */
+    fun aprendidas(ctx: Context): Set<String> = prefs(ctx).getStringSet("aprendidas", emptySet()).orEmpty()
+
+    fun salvarAprendidas(ctx: Context, formas: Set<String>) {
+        prefs(ctx).edit().putStringSet("aprendidas", aprendidas(ctx) + formas).apply()
+    }
+
+    fun limparAprendidas(ctx: Context) {
+        prefs(ctx).edit().remove("aprendidas").apply()
+    }
+
+    /** Todas as formas que acordam o Bot. */
+    fun formas(ctx: Context): Set<String> {
+        val n = Interprete.preparar(nome(ctx))
+        val padrao = if (n == "bot") FORMAS_BOT else emptySet()
+        return padrao + n + aprendidas(ctx)
+    }
+
+    private val FORMAS_BOT = setOf("bot", "bote", "boti", "botte", "boto", "bots", "both", "body", "bode")
+
+    /** Palavras comuns demais para servir de nome (acordaria à toa). */
+    val COMUNS = setOf(
+        "o", "a", "e", "de", "da", "do", "que", "pode", "boa", "bom", "vai", "nao", "sim", "ok", "ta", "eu",
+        "um", "uma", "isso", "aqui", "ali", "la", "so", "mas", "pra", "para", "com", "se", "ja", "tem",
+    )
 
     fun temMicrofone(ctx: Context) =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -128,9 +165,9 @@ class BotServico : Service() {
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                startForeground(ID, notificacao("Diga \"Bot\" e espere o \"Oi\""), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                startForeground(ID, notificacao("Diga \"${Bot.nome(this)}\" e espere o \"Oi\""), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else {
-                startForeground(ID, notificacao("Diga \"Bot\" e espere o \"Oi\""))
+                startForeground(ID, notificacao("Diga \"${Bot.nome(this)}\" e espere o \"Oi\""))
             }
         } catch (e: Exception) {
             // O Android não deixou ligar o microfone agora (ex.: app fechado depois de reiniciar)
@@ -215,7 +252,7 @@ class BotServico : Service() {
         try {
             val rec = Recognizer(m, 16000f).apply { setWords(true) }
             vosk = SpeechService(rec, 16000f).also { it.startListening(ouvinteNome) }
-            avisar("Diga \"Bot\" e espere o \"Oi\"")
+            avisar("Diga \"${Bot.nome(this)}\" e espere o \"Oi\"")
         } catch (e: Exception) {
             avisar("Microfone ocupado. Tentando de novo…")
             principal.postDelayed({ ouvirNome() }, 5000)
@@ -226,12 +263,16 @@ class BotServico : Service() {
         override fun onPartialResult(hypothesis: String?) {}
         override fun onResult(hypothesis: String?) {
             if (hypothesis == null) return
-            if (chamouOBot(hypothesis)) {
+            val bruto = try { JSONObject(hypothesis).optString("text") } catch (_: Exception) { "" }
+            val texto = Interprete.preparar(bruto)
+            if (texto.isBlank()) return
+            // Tela "Ensinar minha voz" aberta: só anota o que ouviu
+            treino?.let { t -> principal.post { t(texto) }; return }
+            if (chamou(texto)) {
                 principal.post { acordou() }
             } else {
                 // Mostra o que ouviu, para ajustar o nome se ele não acordar
-                val texto = try { JSONObject(hypothesis).optString("text") } catch (_: Exception) { "" }
-                if (texto.isNotBlank()) principal.post { avisar("Diga \"Bot\" · ouvi: \"${texto.take(40)}\"") }
+                principal.post { avisar("Diga \"${Bot.nome(this@BotServico)}\" · ouvi: \"${texto.take(40)}\"") }
             }
         }
         override fun onFinalResult(hypothesis: String?) {}
@@ -245,11 +286,11 @@ class BotServico : Service() {
      * "Bot" falado sozinho (com uma pausa depois). Frases compridas com "bote" no meio
      * ("bote isso ali") não contam, para não acordar à toa.
      */
-    private fun chamouOBot(json: String): Boolean {
-        val texto = try { JSONObject(json).optString("text") } catch (_: Exception) { "" }
-        val palavras = texto.lowercase(Locale.ROOT).split(" ").filter { it.isNotBlank() }
-        if (palavras.isEmpty() || palavras.size > 2) return false
-        return palavras.any { it in NOMES }
+    private fun chamou(texto: String): Boolean {
+        val palavras = texto.split(" ").filter { it.isNotBlank() }
+        if (palavras.isEmpty() || palavras.size > 3) return false
+        val frase = " ${palavras.joinToString(" ")} "
+        return Bot.formas(this).any { f -> f.isNotBlank() && frase.contains(" $f ") }
     }
 
     private fun acordou() {
@@ -402,8 +443,8 @@ class BotServico : Service() {
         private const val CANAL = "bot"
         private const val ID = 7
         private const val PARAR = "parar"
-        /** Como o "Bot" pode sair no reconhecimento offline. */
-        private val NOMES = setOf("bot", "bote", "boti", "botte", "boto", "bots", "bó", "both")
+        /** Quando a tela "Ensinar minha voz" está aberta, recebe tudo o que o Bot ouve. */
+        @Volatile var treino: ((String) -> Unit)? = null
     }
 }
 
@@ -458,7 +499,7 @@ internal fun TelaConfigBot(vm: EstoqueViewModel) {
         if (r[Manifest.permission.RECORD_AUDIO] == true || Bot.temMicrofone(ctx)) {
             Bot.ligar(ctx)
             ligado = true
-            vm.aviso = "Bot ligado. Diga \"Bot\" e espere o \"Oi\"."
+            vm.aviso = "Bot ligado. Diga \"${Bot.nome(ctx)}\" e espere o \"Oi\"."
         } else {
             vm.aviso = "Sem permissão do microfone o Bot não funciona"
         }
@@ -521,6 +562,8 @@ internal fun TelaConfigBot(vm: EstoqueViewModel) {
             )
         }
 
+        CartaoTreino(vm, ligado)
+
         CartaoBot("Celular Xiaomi / Redmi / Poco") {
             Text(
                 "Esses celulares fecham apps em segundo plano. Para o Bot não parar sozinho:\n" +
@@ -555,6 +598,87 @@ private fun CartaoBot(titulo: String, conteudo: @Composable () -> Unit) {
             Text(titulo, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Spacer(Modifier.height(8.dp))
             conteudo()
+        }
+    }
+}
+
+/** Trocar o nome e ensinar como a voz offline escreve o nome falado por você. */
+@Composable
+private fun CartaoTreino(vm: EstoqueViewModel, ligado: Boolean) {
+    val ctx = LocalContext.current
+    var nome by remember { mutableStateOf(Bot.nome(ctx)) }
+    var aprendidas by remember { mutableStateOf(Bot.aprendidas(ctx)) }
+    var gravando by remember { mutableStateOf(false) }
+    val ouvidas = remember { mutableStateListOf<String>() }
+
+    // Ao sair da tela, para de gravar
+    DisposableEffect(Unit) { onDispose { BotServico.treino = null } }
+
+    CartaoBot("Ensinar minha voz") {
+        Text(
+            "Fale o nome algumas vezes e o Bot aprende como ele escuta a sua voz. " +
+                "Nomes de 2 ou 3 sílabas, diferentes de palavras do dia a dia, funcionam melhor (ex.: Jarvis, Galpão).",
+            fontSize = 15.sp,
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = nome, onValueChange = { nome = it.take(20) },
+            label = { Text("Nome do Bot") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (nome.trim() != Bot.nome(ctx) && nome.isNotBlank()) {
+            TextButton(onClick = {
+                Bot.mudarNome(ctx, nome)
+                aprendidas = emptySet()
+                vm.aviso = "Agora chame de \"${nome.trim()}\". Ensine sua voz de novo."
+            }) { Text("Salvar nome") }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        if (!gravando) {
+            BotaoGrande("Gravar minha voz", habilitado = ligado) {
+                ouvidas.clear()
+                BotServico.treino = { t -> if (ouvidas.size < 12) ouvidas += t }
+                gravando = true
+            }
+            if (!ligado) {
+                Text("Ligue \"Chamar pelo nome\" acima para gravar.", color = Cores.Cinza, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 6.dp))
+            }
+        } else {
+            Text(
+                "Fale \"${Bot.nome(ctx)}\" agora, umas 5 vezes, com uma pausa de 2 segundos entre cada.",
+                fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Cores.Laranja,
+            )
+            Spacer(Modifier.height(8.dp))
+            if (ouvidas.isEmpty()) Text("Esperando…", color = Cores.Cinza)
+            ouvidas.forEachIndexed { i, t ->
+                val comum = t.split(" ").all { it in Bot.COMUNS }
+                Text(
+                    "${i + 1}. \"$t\"" + if (comum) "  (comum demais, não vou usar)" else "",
+                    fontSize = 15.sp, color = if (comum) Cores.Cinza else Color.Unspecified,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            BotaoGrande("Pronto, salvar") {
+                BotServico.treino = null
+                gravando = false
+                val boas = ouvidas.filter { t -> t.split(" ").size <= 3 && !t.split(" ").all { it in Bot.COMUNS } }.toSet()
+                Bot.salvarAprendidas(ctx, boas)
+                aprendidas = Bot.aprendidas(ctx)
+                vm.aviso = if (boas.isEmpty()) "Não aprendi nada. Tente de novo mais perto do celular."
+                else "Aprendi: ${boas.joinToString(", ")}"
+            }
+            Spacer(Modifier.height(6.dp))
+            BotaoSecundario("Cancelar") { BotServico.treino = null; gravando = false }
+        }
+
+        if (aprendidas.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text("Ele acorda com: ${aprendidas.joinToString(", ") { "\"$it\"" }}", fontSize = 14.sp)
+            TextButton(onClick = { Bot.limparAprendidas(ctx); aprendidas = emptySet() }) {
+                Text("Esquecer o que aprendeu", color = Cores.Vermelho)
+            }
         }
     }
 }
