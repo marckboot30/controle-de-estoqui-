@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -143,6 +144,7 @@ fun App(vm: EstoqueViewModel) {
                 is Tela.Etiqueta -> TelaEtiqueta(vm, t.palletId, t.nova)
                 is Tela.Desconhecido -> TelaDesconhecido(vm, t.lido)
                 is Tela.ListaStatus -> TelaListaStatus(vm, t.status)
+                is Tela.Feito -> TelaFeito(vm, t.palletId, t.mensagem)
             }
         }
     }
@@ -1072,6 +1074,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
     var confirmarAcabou by remember { mutableStateOf(false) }
     var recontar by remember { mutableStateOf(false) }
     var excluir by remember { mutableStateOf(false) }
+    var desfazer by remember { mutableStateOf(false) }
 
     Pagina {
         Cabecalho("Pallet ${p.rotulo}", voltar = { vm.voltar() })
@@ -1106,7 +1109,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
             Status.ESTOQUE -> {
                 BotaoGrande("Remover para a mistura", Icons.Filled.Upload) {
                     vm.retirar(p.id)
-                    vm.voltar()
+                    vm.trocar(Tela.Feito(p.id, "Removido para a mistura"))
                 }
                 Spacer(Modifier.height(8.dp))
                 BotaoSecundario("Recontagem (corrigir peso)", Icons.Filled.Edit) { recontar = true }
@@ -1146,7 +1149,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                 BotaoGrande("Voltar pro estoque", Icons.Filled.Inventory2, habilitado = sobraNum != null && sobraNum > 0 && !maior) {
                     if (sobraNum != null) {
                         vm.retornar(p.id, sobraNum)
-                        vm.voltar()
+                        vm.trocar(Tela.Feito(p.id, "Voltou pro estoque"))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1179,6 +1182,13 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
         }
 
         Spacer(Modifier.height(8.dp))
+        vm.ultimaDesfazivel(p.id)?.let { ult ->
+            TextButton(onClick = { desfazer = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Icon(Icons.AutoMirrored.Filled.Undo, null)
+                Spacer(Modifier.width(4.dp))
+                Text("Desfazer: ${ult.tipo.rotulo} (${dataHora(ult.data)})")
+            }
+        }
         Titulo("Histórico deste pallet")
         vm.movimentosDe(p.id).forEach { mov -> ItemMovimento(mov, null) }
     }
@@ -1192,7 +1202,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                 TextButton(onClick = {
                     confirmarAcabou = false
                     vm.acabou(p.id)
-                    vm.voltar()
+                    vm.trocar(Tela.Feito(p.id, "Pallet finalizado (usou tudo)"))
                 }) { Text("Sim, acabou") }
             },
             dismissButton = { TextButton(onClick = { confirmarAcabou = false }) { Text("Cancelar") } },
@@ -1227,6 +1237,19 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                 }) { Text("Salvar") }
             },
             dismissButton = { TextButton(onClick = { recontar = false }) { Text("Cancelar") } },
+        )
+    }
+
+    if (desfazer) {
+        val ult = vm.ultimaDesfazivel(p.id)
+        AlertDialog(
+            onDismissRequest = { desfazer = false },
+            title = { Text("Desfazer?") },
+            text = { Text("Cancelar \"${ult?.tipo?.rotulo ?: ""}\" de ${m.titulo} ${p.rotulo}. Use quando foi engano.") },
+            confirmButton = {
+                TextButton(onClick = { desfazer = false; vm.desfazer(p.id) }) { Text("Desfazer") }
+            },
+            dismissButton = { TextButton(onClick = { desfazer = false }) { Text("Cancelar") } },
         )
     }
 
@@ -1395,5 +1418,53 @@ private fun TelaBackup(vm: EstoqueViewModel) {
             },
             dismissButton = { TextButton(onClick = { textoRestaurar = null }) { Text("Cancelar") } },
         )
+    }
+}
+
+
+// =====================================================================
+// Confirmação depois de remover / voltar (não volta sozinho para a câmera)
+// =====================================================================
+
+@Composable
+private fun TelaFeito(vm: EstoqueViewModel, palletId: Long, mensagem: String) {
+    val p = vm.pallet(palletId)
+    val m = p?.let { vm.material(it.materialId) }
+    var desfeito by remember { mutableStateOf(false) }
+    Pagina {
+        Spacer(Modifier.height(40.dp))
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                Icons.Filled.CheckCircle, null,
+                tint = if (desfeito) Cores.Cinza else Cores.Verde,
+                modifier = Modifier.size(88.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                if (desfeito) "Desfeito" else mensagem,
+                fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+            )
+            if (p != null && m != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(m.nome, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text("${m.fornecedor} · ${p.rotulo}", fontSize = 16.sp, color = Cores.Cinza)
+                Text(kg(if (p.status == Status.RETIRADO) p.pesoRetirado else p.pesoAtual), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(32.dp))
+        BotaoGrande("Escanear próximo", Icons.Filled.QrCodeScanner) { vm.abrirAba(Tela.Escanear) }
+        Spacer(Modifier.height(8.dp))
+        BotaoSecundario("Ver estoque", Icons.Filled.Inventory2) { vm.abrirAba(Tela.Estoque) }
+        if (!desfeito && p != null && vm.ultimaDesfazivel(p.id) != null) {
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = { vm.desfazer(palletId); desfeito = true },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Undo, null, tint = Cores.Vermelho)
+                Spacer(Modifier.width(4.dp))
+                Text("Desfazer (foi engano)", color = Cores.Vermelho)
+            }
+        }
     }
 }

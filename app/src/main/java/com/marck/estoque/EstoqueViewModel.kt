@@ -19,6 +19,7 @@ sealed interface Tela {
     data class Etiqueta(val palletId: Long, val nova: Boolean) : Tela
     data class Desconhecido(val lido: CodigoQR.Lido) : Tela
     data class ListaStatus(val status: Status) : Tela
+    data class Feito(val palletId: Long, val mensagem: String) : Tela
 }
 
 class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
@@ -153,6 +154,32 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         if (novoPeso <= 0.0) { acabou(id); return }
         registrar(p, p.copy(pesoAtual = novoPeso), TipoMov.AJUSTE, novoPeso, "Antes: ${kg(p.pesoAtual)}")
         aviso = "Peso atualizado: ${kg(novoPeso)}"
+    }
+
+    /** Última ação do pallet que pode ser desfeita (retirada, volta ou "usou tudo"). */
+    fun ultimaDesfazivel(palletId: Long): Movimento? =
+        movimentosDe(palletId).firstOrNull()?.takeIf { it.tipo in setOf(TipoMov.RETIRADA, TipoMov.RETORNO, TipoMov.ACABOU) }
+
+    /** Desfaz a última ação do pallet (foi engano). */
+    fun desfazer(palletId: Long) {
+        val p = pallet(palletId) ?: return
+        val mov = ultimaDesfazivel(palletId) ?: return
+        val anterior = movimentosDe(palletId).drop(1).firstOrNull()
+        val volta = when (mov.tipo) {
+            TipoMov.RETIRADA -> p.copy(status = Status.ESTOQUE, pesoAtual = mov.peso, pesoRetirado = 0.0)
+            TipoMov.RETORNO -> p.copy(status = Status.RETIRADO, pesoAtual = p.pesoRetirado)
+            TipoMov.ACABOU ->
+                if (anterior?.tipo == TipoMov.RETIRADA) p.copy(status = Status.RETIRADO, pesoAtual = p.pesoRetirado)
+                else p.copy(status = Status.ESTOQUE, pesoAtual = anterior?.saldo ?: mov.peso)
+            else -> return
+        }
+        salvar(
+            dados.copy(
+                pallets = dados.pallets.map { if (it.id == p.id) volta else it },
+                movimentos = dados.movimentos.filter { it.id != mov.id },
+            )
+        )
+        aviso = "Desfeito: ${mov.tipo.rotulo.lowercase()}"
     }
 
     fun excluir(id: Long) {
