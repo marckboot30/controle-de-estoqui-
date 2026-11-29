@@ -228,7 +228,21 @@ object Interprete {
                 }
                 return ok(Acao.Responder("O ${nome(c, p)} $st."))
             }
-            return pergunta("De qual material?", "quanto tem de")
+            // Falou o nome de algo que não está cadastrado? Responde que não tem.
+            val falado = restoDaFrase(t)
+            if (falado.isNotBlank()) return naoTem(d, falado)
+            return perguntarFornecedor(d)
+        }
+        // Falou mais do que o cadastro tem ("PEAD azul" e só existe "Azul"): não é o mesmo material
+        val falado = restoDaFrase(t)
+        var sobra = compacto(falado)
+        mats.forEach { m -> listOf(m.nome, m.fornecedor, m.sigla).forEach { if (it.isNotBlank()) sobra = sobra.replace(compacto(it), "") } }
+        if (sobra.length >= 3) {
+            val m = mats.first()
+            return pergunta(
+                "Não tem \"$falado\" no estoque. Você quis dizer ${m.nome} da ${m.fornecedor}?",
+                "quanto tem de ${m.nome} da ${m.fornecedor}",
+            )
         }
         if (mats.size > 1) {
             // Vários fornecedores (ou produtos): fala só o total e pergunta qual
@@ -242,7 +256,8 @@ object Interprete {
                     "quanto tem de ${mats.first().nome} da",
                 )
                 mesmoForn -> pergunta(
-                    "${mats.first().fornecedor}: ${kg(soma)} no total, em ${mats.size} produtos. Quer de algum?",
+                    "A ${mats.first().fornecedor} tem ${kg(soma)} no total, em ${qtdProdutos(mats.size)}: " +
+                        "${lista(mats.map { it.nome })}. Qual material?",
                     "quanto tem da ${mats.first().fornecedor} de",
                 )
                 else -> pergunta("${kg(soma)} no total. De qual material e fornecedor?", "quanto tem de")
@@ -262,6 +277,67 @@ object Interprete {
         } else ""
         return ok(Acao.Responder(total + partes.joinToString(". ") + "."))
     }
+
+    /** Sem material na pergunta: primeiro pergunta o fornecedor (ou o material, se só tem um fornecedor). */
+    private fun perguntarFornecedor(d: Dados): Resultado {
+        if (d.materiais.isEmpty()) return ok(Acao.Responder("O estoque ainda não tem nenhum material cadastrado."))
+        val forns = d.materiais.map { it.fornecedor.trim() }.distinctBy { it.lowercase() }
+        return if (forns.size > 1) {
+            pergunta("De qual fornecedor? ${lista(forns)}.", "quanto tem da")
+        } else {
+            pergunta("Qual material? ${lista(d.materiais.map { it.nome })}.", "quanto tem de")
+        }
+    }
+
+    /** Responde que não tem o que foi falado; se parecer com algo cadastrado, pergunta se é isso. */
+    private fun naoTem(d: Dados, falado: String): Resultado {
+        val opcoes = d.materiais.flatMap { listOf(it.nome, it.fornecedor, "${it.nome} ${it.fornecedor}") }.distinct()
+        val parecido = opcoes.map { it to parecenca(falado, it) }.filter { it.second >= 0.6 }.maxByOrNull { it.second }?.first
+        return if (parecido != null) {
+            pergunta("Não tem \"$falado\" no estoque. Você quis dizer $parecido?", "quanto tem de $parecido")
+        } else {
+            ok(Acao.Responder("Não tem \"$falado\" no estoque. Esse material não está cadastrado."))
+        }
+    }
+
+    /** O que sobra da pergunta tirando as palavras de pergunta: "quanto tem de pead azul?" -> "pead azul". */
+    private fun restoDaFrase(t: String): String =
+        t.split(" ").filter { it.isNotBlank() && it !in PALAVRAS_DE_PERGUNTA && !it.all(Char::isDigit) }.joinToString(" ")
+
+    /** 0 a 1: quanto dois nomes se parecem (letras trocadas, faltando ou sobrando). */
+    private fun parecenca(a: String, b: String): Double {
+        val x = compacto(a)
+        val y = compacto(b)
+        if (x.isEmpty() || y.isEmpty()) return 0.0
+        val dp = IntArray(y.length + 1) { it }
+        for (i in 1..x.length) {
+            var anterior = dp[0]
+            dp[0] = i
+            for (j in 1..y.length) {
+                val tmp = dp[j]
+                dp[j] = minOf(dp[j] + 1, dp[j - 1] + 1, anterior + if (x[i - 1] == y[j - 1]) 0 else 1)
+                anterior = tmp
+            }
+        }
+        return 1.0 - dp[y.length].toDouble() / maxOf(x.length, y.length)
+    }
+
+    /** "A, B e C" (até 5, e avisa quantos sobram). */
+    private fun lista(itens: List<String>): String {
+        val u = itens.distinctBy { it.lowercase() }
+        val mostrar = u.take(LIMITE)
+        val base = if (mostrar.size <= 1) mostrar.joinToString("") else mostrar.dropLast(1).joinToString(", ") + " e " + mostrar.last()
+        return if (u.size > LIMITE) "$base, e mais ${u.size - LIMITE}" else base
+    }
+
+    private val PALAVRAS_DE_PERGUNTA = setOf(
+        "quanto", "quantos", "quantas", "tem", "temos", "ter", "de", "da", "do", "das", "dos", "no", "na", "nos", "nas",
+        "o", "a", "os", "as", "um", "uma", "e", "estoque", "material", "materiais", "produto", "produtos", "qual", "quais",
+        "que", "me", "fala", "diz", "como", "esta", "ta", "sobre", "kg", "quilo", "quilos", "ainda", "hoje", "agora", "ai",
+        "la", "aqui", "cadastrado", "cadastrada", "sistema", "ver", "saber", "quero", "desse", "dessa", "deste", "desta",
+        "esse", "essa", "isso", "ha", "existe", "sobrando", "sobrou", "disponivel", "pallet", "pallets", "fornecedor",
+        "cade", "onde", "algum", "alguma", "mais", "ja", "voce", "vc", "por", "favor", "mim", "pra", "para", "bot", "oi",
+    )
 
     private fun faltando(d: Dados): Resultado {
         if (d.minimos.isEmpty()) {
@@ -525,7 +601,7 @@ object Interprete {
     private val R_NAVEGAR = Regex("""\b(abr\w+|mostra\w*|vai para|vai pra|ir para|ir pra)\b.*\b(escane\w*|camera|historico|relatorio|consumo|conferencia|estoque)\b|^(escanear|camera|historico|relatorio|conferencia)$""")
     private val R_DESFAZER = Regex("""\b(desfaz\w*|desfac\w*|foi engano|cancela\w* (a |o )?ultim\w*)\b""")
     private val R_ACABOU = Regex("""\b(acabou|acabaram|usou tudo|usei tudo|usamos tudo|usaram tudo|foi tudo|nao sobrou|sobrou nada|zerou|terminou|finaliza\w*)\b""")
-    private val R_PERGUNTA = Regex("""^(quanto|quantos|quantas|qual|quais|o que|que|tem|temos|como|cade|onde|me fala|me diz|fala)\b""")
+    private val R_PERGUNTA = Regex("""^(quanto|quantos|quantas|qual|quais|o que|que|tem|temos|como|cade|onde|me fala|me diz|fala|e (o|a|do|da|de))\b""")
     private val R_RETORNO = Regex("""\b(sobrou|sobraram|sobra|voltou|voltaram|volta|voltando|retorn\w*|restou|restaram|ficou|ficaram)\b""")
     private val R_AJUSTE = Regex("""\b(recontagem|recont\w*|corrig\w*|corrij\w*|peso certo|ajust\w*)\b""")
     private val R_ENTRADA = Regex("""\b(entrada|entrou|entraram|cheg\w*|cadastr\w*|novo pallet|receb\w*|adicion\w*|lanc\w*)\b""")
