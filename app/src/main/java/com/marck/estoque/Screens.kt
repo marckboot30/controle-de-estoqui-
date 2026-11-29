@@ -1130,6 +1130,8 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                 }
                 Spacer(Modifier.height(12.dp))
                 CampoPeso(sobra, "Quanto sobrou") { sobra = it }
+                Spacer(Modifier.height(8.dp))
+                CalculoSacos("Sacos que sobraram") { sobra = it }
                 val sobraNum = lerNumero(sobra)
                 val maior = sobraNum != null && sobraNum > p.pesoRetirado
                 if (maior) {
@@ -1466,5 +1468,43 @@ private fun TelaFeito(vm: EstoqueViewModel, palletId: Long, mensagem: String) {
                 Text("Desfazer (foi engano)", color = Cores.Vermelho)
             }
         }
+    }
+}
+
+
+/** Calculadora "sacos × kg por saco". Chama [aoCalcular] com o peso pronto para o campo. */
+@Composable
+private fun CalculoSacos(rotuloSacos: String, aoCalcular: (String) -> Unit) {
+    var sacos by remember { mutableStateOf("") }
+    var kgSaco by remember { mutableStateOf("25") }
+    fun recalcular() {
+        val q = lerNumero(sacos)
+        val k = lerNumero(kgSaco)
+        if (q != null && k != null) aoCalcular(numeroCampo(q * k))
+    }
+    Text(
+        "Ou calcule por sacos:",
+        color = Cores.Cinza, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp),
+    )
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = sacos,
+            onValueChange = { v -> sacos = v.filter { it.isDigit() }; recalcular() },
+            label = { Text(rotuloSacos) }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.weight(1f),
+        )
+        Text("×", fontSize = 20.sp)
+        OutlinedTextField(
+            value = kgSaco,
+            onValueChange = { v -> kgSaco = v.filter { it.isDigit() || it == ',' || it == '.' }; recalcular() },
+            label = { Text("kg por saco") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.weight(1f),
+        )
     }
 }
