@@ -50,7 +50,7 @@ fun siglaPara(nome: String, fornecedor: String, existentes: Collection<String>):
 
 enum class Status(val rotulo: String) {
     ESTOQUE("No estoque"),
-    RETIRADO("Em produção"),
+    RETIRADO("Na mistura"),
     ACABOU("Usado"),
 }
 
@@ -73,8 +73,8 @@ data class Pallet(
 
 enum class TipoMov(val rotulo: String) {
     ENTRADA("Entrada"),
-    RETIRADA("Retirada p/ produção"),
-    RETORNO("Retorno ao estoque"),
+    RETIRADA("Removido p/ mistura"),
+    RETORNO("Voltou da mistura"),
     ACABOU("Usado tudo"),
     AJUSTE("Recontagem"),
     IMPORTADO("Cadastrado pela etiqueta"),

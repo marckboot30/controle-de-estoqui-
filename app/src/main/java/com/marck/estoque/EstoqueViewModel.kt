@@ -18,6 +18,7 @@ sealed interface Tela {
     data class DetalhePallet(val palletId: Long) : Tela
     data class Etiqueta(val palletId: Long, val nova: Boolean) : Tela
     data class Desconhecido(val lido: CodigoQR.Lido) : Tela
+    data class ListaStatus(val status: Status) : Tela
 }
 
 class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
@@ -116,16 +117,16 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- Movimentos ----------
-    /** Sai o pallet inteiro do estoque para a produção. */
+    /** Sai o pallet inteiro do estoque para a mistura. */
     fun retirar(id: Long) {
         val p = pallet(id) ?: return
         if (p.status != Status.ESTOQUE) return
         registrar(p, p.copy(status = Status.RETIRADO, pesoRetirado = p.pesoAtual), TipoMov.RETIRADA, p.pesoAtual)
         val m = material(p.materialId)
-        aviso = "Retirado: ${m?.titulo ?: ""} ${p.rotulo} (${kg(p.pesoAtual)})"
+        aviso = "Removido p/ mistura: ${m?.titulo ?: ""} ${p.rotulo} (${kg(p.pesoAtual)})"
     }
 
-    /** O pallet voltou da produção: registra quanto sobrou. */
+    /** O pallet voltou da mistura: registra quanto sobrou. */
     fun retornar(id: Long, sobra: Double) {
         val p = pallet(id) ?: return
         if (p.status != Status.RETIRADO) return
