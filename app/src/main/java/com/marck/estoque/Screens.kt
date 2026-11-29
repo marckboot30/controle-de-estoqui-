@@ -262,16 +262,25 @@ private fun CampoPeso(valor: String, rotulo: String, aoMudar: (String) -> Unit) 
 @Composable
 private fun TelaEstoque(vm: EstoqueViewModel) {
     val d = vm.dados
-    val ativos = d.pallets.filter { it.status != Status.ACABOU }
+    val filtro = vm.filtroCategoria
+    val catDe = d.materiais.associate { it.id to it.categoria }
+    val todosAtivos = d.pallets.filter { it.status != Status.ACABOU }
+    val ativos = todosAtivos.filter { filtro == null || catDe[it.materialId] == filtro }
     val noEstoque = ativos.filter { it.status == Status.ESTOQUE }
     val emProducao = ativos.filter { it.status == Status.RETIRADO }
 
-    // Agrupa por nome do material (PP preto), e dentro dele cada fornecedor
-    val grupos = d.materiais
-        .mapNotNull { m -> ativos.filter { it.materialId == m.id }.takeIf { it.isNotEmpty() }?.let { m to it } }
-        .groupBy { it.first.nome.trim().lowercase() }
-        .values
-        .sortedBy { it.first().first.nome.lowercase() }
+    // Por área (reciclado, virgem, pigmento) → por produto → por fornecedor
+    val porCategoria = Categoria.entries
+        .filter { filtro == null || it == filtro }
+        .map { cat ->
+            cat to d.materiais
+                .filter { it.categoria == cat }
+                .mapNotNull { m -> ativos.filter { it.materialId == m.id }.takeIf { it.isNotEmpty() }?.let { m to it } }
+                .groupBy { it.first.nome.trim().lowercase() }
+                .values
+                .sortedBy { it.first().first.nome.lowercase() }
+        }
+        .filter { it.second.isNotEmpty() }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -284,26 +293,69 @@ private fun TelaEstoque(vm: EstoqueViewModel) {
             }
         }
         item {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Chip("Tudo", filtro == null) { vm.filtroCategoria = null }
+                Categoria.entries.forEach { c ->
+                    Chip(c.rotulo, filtro == c) { vm.filtroCategoria = c }
+                }
+            }
+        }
+        item {
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CardResumo("No estoque", kg(noEstoque.sumOf { it.pesoAtual }), "${noEstoque.size} pallets", Cores.Verde, Modifier.weight(1f))
                 CardResumo("Em produção", kg(emProducao.sumOf { it.pesoAtual }), "${emProducao.size} pallets", Cores.Laranja, Modifier.weight(1f))
             }
         }
-        if (grupos.isEmpty()) {
+        if (porCategoria.isEmpty()) {
             item {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Filled.Inventory2, null, tint = Cores.Cinza, modifier = Modifier.size(56.dp))
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Nenhum pallet no estoque ainda.\nCadastre o primeiro e cole a etiqueta.",
+                        if (filtro == null) "Nenhum pallet no estoque ainda.\nCadastre o primeiro e cole a etiqueta."
+                        else "Nada de ${filtro.rotulo.lowercase()} no estoque.",
                         textAlign = TextAlign.Center,
                         color = Cores.Cinza,
                     )
                 }
-                BotaoGrande("Cadastrar pallet", Icons.Filled.AddBox) { vm.abrirAba(Tela.NovoPallet()) }
+                if (todosAtivos.isEmpty()) {
+                    BotaoGrande("Cadastrar pallet", Icons.Filled.AddBox) { vm.abrirAba(Tela.NovoPallet()) }
+                }
             }
         }
-        items(grupos) { lista -> CardMaterial(vm, lista) }
+        porCategoria.forEach { (cat, grupos) ->
+            if (filtro == null) {
+                item {
+                    val kgCat = grupos.flatten().flatMap { it.second }.filter { it.status == Status.ESTOQUE }.sumOf { it.pesoAtual }
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(cat.rotulo.uppercase(), fontWeight = FontWeight.Bold, color = Cores.Cinza, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Text(kg(kgCat), fontWeight = FontWeight.Bold, color = Cores.Cinza, fontSize = 14.sp)
+                    }
+                }
+            }
+            items(grupos) { lista -> CardMaterial(vm, lista) }
+        }
+    }
+}
+
+@Composable
+private fun Chip(texto: String, marcado: Boolean, aoClicar: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (marcado) Cores.Verde else Color.White,
+        modifier = Modifier
+            .border(1.dp, if (marcado) Cores.Verde else Cores.CinzaClaro, RoundedCornerShape(50))
+            .clickable { aoClicar() },
+    ) {
+        Text(
+            texto,
+            color = if (marcado) Color.White else Color.Black,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
     }
 }
 
@@ -367,6 +419,20 @@ private fun TelaListaPallets(vm: EstoqueViewModel, materialId: Long) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item { Cabecalho(m?.titulo ?: "Pallets", voltar = { vm.voltar() }) }
+        if (m != null) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Área:", color = Cores.Cinza)
+                    Categoria.entries.forEach { c ->
+                        Chip(c.rotulo, m.categoria == c) { vm.mudarCategoria(m.id, c) }
+                    }
+                }
+            }
+        }
         item {
             Text(
                 "Toque num pallet para ver o histórico, retirar ou reimprimir a etiqueta.",
@@ -535,6 +601,8 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
     var linhas by remember { mutableStateOf<List<String>>(emptyList()) }
     var alvo by remember { mutableStateOf(Alvo.MATERIAL) }
     var lendo by remember { mutableStateOf(false) }
+    var categoria by remember { mutableStateOf(vm.filtroCategoria ?: Categoria.RECICLADO) }
+    var filtroLista by remember { mutableStateOf(vm.filtroCategoria) }
 
     // ---- Foto da etiqueta do produto ----
     val fotoUri = remember {
@@ -569,6 +637,8 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                     .firstOrNull { normalizar(it).length >= 2 && tudo.contains(normalizar(it)) }
                     ?.let { fornecedor = it }
                 alvo = Alvo.MATERIAL
+                if (tudo.contains("PIGMENT") || tudo.contains("MASTERBATCH")) categoria = Categoria.PIGMENTO
+                else if (tudo.contains("VIRGEM")) categoria = Categoria.VIRGEM
             }
         }
     }
@@ -605,7 +675,16 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                 )
                 Spacer(Modifier.height(8.dp))
             }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Chip("Tudo", filtroLista == null) { filtroLista = null }
+                Categoria.entries.forEach { c -> Chip(c.rotulo, filtroLista == c) { filtroLista = c } }
+            }
+            Spacer(Modifier.height(4.dp))
             materiais
+                .filter { filtroLista == null || it.categoria == filtroLista }
                 .filter {
                     busca.isBlank() || it.titulo.contains(busca.trim(), ignoreCase = true) ||
                         it.codigoProduto.contains(busca.trim(), ignoreCase = true)
@@ -681,6 +760,14 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                 }
                 Spacer(Modifier.height(12.dp))
             }
+            Text("Área do estoque", fontSize = 14.sp, color = Cores.Cinza, modifier = Modifier.padding(horizontal = 16.dp))
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Categoria.entries.forEach { c -> Chip(c.rotulo, categoria == c) { categoria = c } }
+            }
+            Spacer(Modifier.height(4.dp))
             OutlinedTextField(
                 value = nome, onValueChange = { nome = it },
                 label = { Text("Produto (ex.: PP preto, Pigmento laranja)") }, singleLine = true,
@@ -767,7 +854,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
         val pronto = pesoNum != null && pesoNum > 0 &&
             (if (novo) nome.isNotBlank() && fornecedor.isNotBlank() else selecionado != null)
         BotaoGrande("Gerar etiqueta", Icons.Filled.QrCode, habilitado = pronto) {
-            val mId = if (novo) vm.criarMaterial(nome, fornecedor, codigoProduto).id else selecionado
+            val mId = if (novo) vm.criarMaterial(nome, fornecedor, codigoProduto, categoria).id else selecionado
             if (mId != null && pesoNum != null) {
                 val p = vm.criarPallet(mId, pesoNum)
                 vm.ir(Tela.Etiqueta(p.id, nova = true))
@@ -801,7 +888,7 @@ private fun OpcaoMaterial(m: Material, marcado: Boolean, aoClicar: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(m.nome, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 Text(
-                    m.fornecedor + if (m.codigoProduto.isNotBlank()) " · Cód. ${m.codigoProduto}" else "",
+                    m.fornecedor + " · " + m.categoria.rotulo + if (m.codigoProduto.isNotBlank()) " · Cód. ${m.codigoProduto}" else "",
                     color = Cores.Cinza, fontSize = 14.sp,
                 )
             }

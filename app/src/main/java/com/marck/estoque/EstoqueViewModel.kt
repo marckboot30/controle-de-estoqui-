@@ -28,6 +28,8 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     var pilha by mutableStateOf(listOf<Tela>(Tela.Estoque))
         private set
     var aviso by mutableStateOf<String?>(null)
+    /** Área escolhida na tela de estoque (null = todas). */
+    var filtroCategoria by mutableStateOf<Categoria?>(null)
 
     val tela: Tela get() = pilha.last()
 
@@ -51,7 +53,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     private fun agora() = System.currentTimeMillis()
 
     // ---------- Cadastro ----------
-    fun criarMaterial(nome: String, fornecedor: String, codigoProduto: String = ""): Material {
+    fun criarMaterial(nome: String, fornecedor: String, codigoProduto: String = "", categoria: Categoria = Categoria.RECICLADO): Material {
         val n = nome.trim()
         val f = fornecedor.trim()
         val c = codigoProduto.trim()
@@ -63,9 +65,13 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
             }
             return existente
         }
-        val m = Material(dados.proximoId, n, f, siglaPara(n, f, dados.materiais.map { it.sigla }), c)
+        val m = Material(dados.proximoId, n, f, siglaPara(n, f, dados.materiais.map { it.sigla }), c, categoria)
         salvar(dados.copy(materiais = dados.materiais + m, proximoId = dados.proximoId + 1))
         return m
+    }
+
+    fun mudarCategoria(materialId: Long, categoria: Categoria) {
+        salvar(dados.copy(materiais = dados.materiais.map { if (it.id == materialId) it.copy(categoria = categoria) else it }))
     }
 
     fun criarPallet(materialId: Long, peso: Double, codigoFixo: String? = null): Pallet {

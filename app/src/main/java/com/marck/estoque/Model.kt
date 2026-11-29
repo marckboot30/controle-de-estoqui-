@@ -8,6 +8,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Áreas do estoque, para não misturar. */
+enum class Categoria(val rotulo: String) {
+    RECICLADO("Reciclado"),
+    VIRGEM("Virgem"),
+    PIGMENTO("Pigmento"),
+}
+
 /** Material de um fornecedor, cadastrado só uma vez. Ex.: "PP preto" da "Vitaciclo". */
 data class Material(
     val id: Long,
@@ -16,6 +23,7 @@ data class Material(
     val sigla: String = "",
     /** Código do produto que vem na etiqueta do fornecedor (opcional). */
     val codigoProduto: String = "",
+    val categoria: Categoria = Categoria.RECICLADO,
 ) {
     val titulo: String get() = "$nome – $fornecedor"
 }
@@ -95,7 +103,7 @@ data class Dados(
         put("proximoPallet", proximoPallet)
         put("materiais", JSONArray().apply {
             materiais.forEach {
-                put(JSONObject().put("id", it.id).put("nome", it.nome).put("fornecedor", it.fornecedor).put("sigla", it.sigla).put("codigoProduto", it.codigoProduto))
+                put(JSONObject().put("id", it.id).put("nome", it.nome).put("fornecedor", it.fornecedor).put("sigla", it.sigla).put("codigoProduto", it.codigoProduto).put("categoria", it.categoria.name))
             }
         })
         put("pallets", JSONArray().apply {
@@ -137,7 +145,8 @@ data class Dados(
                 val nome = it.getString("nome")
                 val forn = it.getString("fornecedor")
                 val sigla = it.optString("sigla", "").ifBlank { siglaPara(nome, forn, mats.map { m -> m.sigla }) }
-                mats += Material(it.getLong("id"), nome, forn, sigla, it.optString("codigoProduto", ""))
+                val cat = Categoria.entries.firstOrNull { c -> c.name == it.optString("categoria") } ?: Categoria.RECICLADO
+                mats += Material(it.getLong("id"), nome, forn, sigla, it.optString("codigoProduto", ""), cat)
             }
             val pals = o.getJSONArray("pallets").objetos().map {
                 Pallet(
