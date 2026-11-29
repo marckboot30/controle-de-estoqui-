@@ -96,11 +96,16 @@ data class Dados(
     val movimentos: List<Movimento> = emptyList(),
     val proximoId: Long = 1,
     val proximoPallet: Long = 1,
+    /** Estoque mínimo por produto (nome em minúsculo -> kg). */
+    val minimos: Map<String, Double> = emptyMap(),
+    val ultimoBackupAuto: Long = 0,
 ) {
     fun paraJson(): JSONObject = JSONObject().apply {
         put("versao", 1)
         put("proximoId", proximoId)
         put("proximoPallet", proximoPallet)
+        put("ultimoBackupAuto", ultimoBackupAuto)
+        put("minimos", JSONObject().apply { minimos.forEach { (k, v) -> put(k, v) } })
         put("materiais", JSONArray().apply {
             materiais.forEach {
                 put(JSONObject().put("id", it.id).put("nome", it.nome).put("fornecedor", it.fornecedor).put("sigla", it.sigla).put("codigoProduto", it.codigoProduto).put("categoria", it.categoria.name))
@@ -178,6 +183,10 @@ data class Dados(
                 movimentos = movs,
                 proximoId = o.optLong("proximoId", 1),
                 proximoPallet = o.optLong("proximoPallet", 1),
+                minimos = o.optJSONObject("minimos")?.let { j ->
+                    j.keys().asSequence().associateWith { k -> j.getDouble(k) }
+                } ?: emptyMap(),
+                ultimoBackupAuto = o.optLong("ultimoBackupAuto", 0),
             )
         }
 

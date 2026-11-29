@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Inventory2
@@ -117,7 +118,7 @@ fun App(vm: EstoqueViewModel) {
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             NavigationBar(containerColor = Color.White) {
-                ItemAba(aba is Tela.Estoque || aba is Tela.Backup, Icons.Filled.Inventory2, "Estoque") {
+                ItemAba(aba is Tela.Estoque || aba is Tela.Backup || aba is Tela.Mais, Icons.Filled.Inventory2, "Estoque") {
                     vm.abrirAba(Tela.Estoque)
                 }
                 ItemAba(aba is Tela.Escanear, Icons.Filled.QrCodeScanner, "Escanear") {
@@ -145,6 +146,9 @@ fun App(vm: EstoqueViewModel) {
                 is Tela.Desconhecido -> TelaDesconhecido(vm, t.lido)
                 is Tela.ListaStatus -> TelaListaStatus(vm, t.status)
                 is Tela.Feito -> TelaFeito(vm, t.palletId, t.mensagem)
+                Tela.Mais -> TelaMais(vm)
+                Tela.Relatorio -> TelaRelatorio(vm)
+                Tela.Conferencia -> TelaConferencia(vm)
             }
         }
     }
@@ -166,7 +170,7 @@ private fun RowScope.ItemAba(selecionado: Boolean, icone: ImageVector, rotulo: S
 }
 
 @Composable
-private fun Cabecalho(titulo: String, voltar: (() -> Unit)? = null, acoes: @Composable RowScope.() -> Unit = {}) {
+internal fun Cabecalho(titulo: String, voltar: (() -> Unit)? = null, acoes: @Composable RowScope.() -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -187,7 +191,7 @@ private fun Cabecalho(titulo: String, voltar: (() -> Unit)? = null, acoes: @Comp
 }
 
 @Composable
-private fun Pagina(conteudo: @Composable ColumnScope.() -> Unit) {
+internal fun Pagina(conteudo: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
         content = conteudo,
@@ -195,7 +199,7 @@ private fun Pagina(conteudo: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun StatusChip(s: Status) {
+internal fun StatusChip(s: Status) {
     val (fundo, texto) = when (s) {
         Status.ESTOQUE -> Cores.VerdeClaro to Cores.Verde
         Status.RETIRADO -> Cores.LaranjaClaro to Cores.Laranja
@@ -213,7 +217,7 @@ private fun StatusChip(s: Status) {
 }
 
 @Composable
-private fun BotaoGrande(texto: String, icone: ImageVector? = null, cor: Color = Cores.Verde, habilitado: Boolean = true, aoClicar: () -> Unit) {
+internal fun BotaoGrande(texto: String, icone: ImageVector? = null, cor: Color = Cores.Verde, habilitado: Boolean = true, aoClicar: () -> Unit) {
     Button(
         onClick = aoClicar,
         enabled = habilitado,
@@ -230,7 +234,7 @@ private fun BotaoGrande(texto: String, icone: ImageVector? = null, cor: Color = 
 }
 
 @Composable
-private fun BotaoSecundario(texto: String, icone: ImageVector? = null, aoClicar: () -> Unit) {
+internal fun BotaoSecundario(texto: String, icone: ImageVector? = null, aoClicar: () -> Unit) {
     OutlinedButton(
         onClick = aoClicar,
         shape = RoundedCornerShape(14.dp),
@@ -245,7 +249,7 @@ private fun BotaoSecundario(texto: String, icone: ImageVector? = null, aoClicar:
 }
 
 @Composable
-private fun CampoPeso(valor: String, rotulo: String, aoMudar: (String) -> Unit) {
+internal fun CampoPeso(valor: String, rotulo: String, aoMudar: (String) -> Unit) {
     OutlinedTextField(
         value = valor,
         onValueChange = { novo -> aoMudar(novo.filter { it.isDigit() || it == ',' || it == '.' }) },
@@ -263,7 +267,7 @@ private fun CampoPeso(valor: String, rotulo: String, aoMudar: (String) -> Unit) 
 // =====================================================================
 
 @Composable
-private fun FiltroAreas(vm: EstoqueViewModel) {
+internal fun FiltroAreas(vm: EstoqueViewModel) {
     val filtro = vm.filtroCategoria
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
@@ -275,13 +279,13 @@ private fun FiltroAreas(vm: EstoqueViewModel) {
 }
 
 /** Pallets ativos da área escolhida. */
-private fun ativosFiltrados(vm: EstoqueViewModel): List<Pallet> {
+internal fun ativosFiltrados(vm: EstoqueViewModel): List<Pallet> {
     val catDe = vm.dados.materiais.associate { it.id to it.categoria }
     val filtro = vm.filtroCategoria
     return vm.dados.pallets.filter { it.status != Status.ACABOU && (filtro == null || catDe[it.materialId] == filtro) }
 }
 
-private fun plural(n: Int) = "$n pallet" + if (n == 1) "" else "s"
+internal fun plural(n: Int) = "$n pallet" + if (n == 1) "" else "s"
 
 @Composable
 private fun TelaEstoque(vm: EstoqueViewModel) {
@@ -293,7 +297,22 @@ private fun TelaEstoque(vm: EstoqueViewModel) {
 
     Pagina {
         Cabecalho("Estoque") {
-            IconButton(onClick = { vm.ir(Tela.Backup) }) { Icon(Icons.Filled.Save, "Backup") }
+            IconButton(onClick = { vm.ir(Tela.Mais) }) { Icon(Icons.Filled.Menu, "Mais opções") }
+        }
+        val faltas = vm.abaixoDoMinimo()
+        if (faltas.isNotEmpty()) {
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE)),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("Abaixo do mínimo", fontWeight = FontWeight.Bold, color = Cores.Vermelho)
+                    faltas.forEach { f ->
+                        Text("${f.nome}: ${kg(f.temKg)} (mínimo ${kg(f.minimoKg)})", fontSize = 15.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
         FiltroAreas(vm)
         Spacer(Modifier.height(12.dp))
@@ -417,7 +436,7 @@ private fun TelaListaStatus(vm: EstoqueViewModel, status: Status) {
 }
 
 @Composable
-private fun Chip(texto: String, marcado: Boolean, aoClicar: () -> Unit) {
+internal fun Chip(texto: String, marcado: Boolean, aoClicar: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(50),
         color = if (marcado) Cores.Verde else Color.White,
@@ -507,6 +526,7 @@ private fun TelaListaPallets(vm: EstoqueViewModel, materialId: Long) {
                     }
                 }
             }
+            item { LinhaMinimo(vm, m.nome) }
         }
         item {
             Text(
@@ -973,7 +993,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
 }
 
 @Composable
-private fun Titulo(texto: String) {
+internal fun Titulo(texto: String) {
     Text(
         texto,
         fontWeight = FontWeight.Bold,
@@ -1075,6 +1095,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
     var recontar by remember { mutableStateOf(false) }
     var excluir by remember { mutableStateOf(false) }
     var desfazer by remember { mutableStateOf(false) }
+    var mistura by remember(p.id) { mutableStateOf(vm.ultimaMistura) }
 
     Pagina {
         Cabecalho("Pallet ${p.rotulo}", voltar = { vm.voltar() })
@@ -1107,8 +1128,31 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
 
         when (p.status) {
             Status.ESTOQUE -> {
+                vm.maisAntigoQue(p)?.let { velho ->
+                    Card(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable { vm.trocar(Tela.DetalhePallet(velho.id)) },
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
+                    ) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("Tem um mais antigo deste produto", fontWeight = FontWeight.Bold)
+                            Text(
+                                "${velho.rotulo}, entrada ${dataCurta(velho.criadoEm)} (${kg(velho.pesoAtual)}). " +
+                                    "O ideal é usar ele primeiro. Toque para abrir.",
+                                fontSize = 14.sp,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+                OutlinedTextField(
+                    value = mistura, onValueChange = { mistura = it },
+                    label = { Text("Mistura / OP (opcional)") }, singleLine = true,
+                    supportingText = { Text("Para saber depois em qual mistura este pallet entrou") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+                Spacer(Modifier.height(8.dp))
                 BotaoGrande("Remover para a mistura", Icons.Filled.Upload) {
-                    vm.retirar(p.id)
+                    vm.retirar(p.id, mistura)
                     vm.trocar(Tela.Feito(p.id, "Removido para a mistura"))
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1273,7 +1317,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
 }
 
 @Composable
-private fun Info(rotulo: String, valor: String, modifier: Modifier) {
+internal fun Info(rotulo: String, valor: String, modifier: Modifier) {
     Column(modifier) {
         Text(rotulo, color = Cores.Cinza, fontSize = 13.sp)
         Text(valor, fontWeight = FontWeight.Bold, fontSize = 20.sp)
@@ -1281,7 +1325,7 @@ private fun Info(rotulo: String, valor: String, modifier: Modifier) {
 }
 
 @Composable
-private fun ItemMovimento(mov: Movimento, titulo: String?, aoClicar: (() -> Unit)? = null) {
+internal fun ItemMovimento(mov: Movimento, titulo: String?, aoClicar: (() -> Unit)? = null) {
     val cor = when (mov.tipo) {
         TipoMov.ENTRADA, TipoMov.IMPORTADO, TipoMov.RETORNO -> Cores.Verde
         TipoMov.RETIRADA -> Cores.Laranja
@@ -1345,11 +1389,27 @@ private fun TelaHistorico(vm: EstoqueViewModel) {
     val d = vm.dados
     val palletPorId = d.pallets.associateBy { it.id }
     val materialPorId = d.materiais.associateBy { it.id }
-    val movs = d.movimentos.sortedByDescending { it.data }.take(500)
+    var busca by remember { mutableStateOf("") }
+    val termo = busca.trim()
+    val movs = d.movimentos.sortedByDescending { it.data }
+        .filter { mv ->
+            if (termo.isEmpty()) return@filter true
+            val p = palletPorId[mv.palletId]
+            val m = p?.let { materialPorId[it.materialId] }
+            listOfNotNull(mv.obs, m?.titulo, p?.codigo, p?.rotulo, mv.tipo.rotulo).any { it.contains(termo, ignoreCase = true) }
+        }
+        .take(500)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Cabecalho("Histórico") }
+        item {
+            OutlinedTextField(
+                value = busca, onValueChange = { busca = it },
+                label = { Text("Buscar (produto, mistura, código…)") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
         if (movs.isEmpty()) {
-            item { Text("Nada registrado ainda.", color = Cores.Cinza, modifier = Modifier.padding(16.dp)) }
+            item { Text("Nada encontrado.", color = Cores.Cinza, modifier = Modifier.padding(16.dp)) }
         }
         items(movs) { mov ->
             val p = palletPorId[mov.palletId]
@@ -1383,8 +1443,9 @@ private fun TelaBackup(vm: EstoqueViewModel) {
     Pagina {
         Cabecalho("Backup", voltar = { vm.voltar() })
         Text(
-            "Os dados do estoque ficam guardados só neste celular. Salve um backup de vez em quando " +
-                "(manda pro seu WhatsApp, e-mail ou Google Drive). Se trocar ou perder o celular, é só restaurar.",
+            "O app faz sozinho, uma vez por dia, um backup na pasta Documentos/Estoque do celular, e o Android " +
+                "também guarda os dados do app na sua conta Google. Mesmo assim, de vez em quando mande um backup " +
+                "pro WhatsApp, e-mail ou Google Drive: se perder o celular, é só restaurar em outro.",
             modifier = Modifier.padding(horizontal = 16.dp),
         )
         Spacer(Modifier.height(8.dp))
@@ -1400,6 +1461,8 @@ private fun TelaBackup(vm: EstoqueViewModel) {
             arq.writeText(vm.backupJson())
             Etiquetas.enviarArquivo(ctx, arq, "application/json", "Salvar backup em…")
         }
+        Spacer(Modifier.height(8.dp))
+        BotaoSecundario("Fazer backup automático agora", Icons.Filled.Save) { vm.fazerBackupAutomatico(forcar = true) }
         Spacer(Modifier.height(8.dp))
         BotaoSecundario("Restaurar backup", Icons.Filled.Upload) {
             abrir.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*"))
@@ -1474,7 +1537,7 @@ private fun TelaFeito(vm: EstoqueViewModel, palletId: Long, mensagem: String) {
 
 /** Calculadora "sacos × kg por saco". Chama [aoCalcular] com o peso pronto para o campo. */
 @Composable
-private fun CalculoSacos(rotuloSacos: String, aoCalcular: (String) -> Unit) {
+internal fun CalculoSacos(rotuloSacos: String, aoCalcular: (String) -> Unit) {
     var sacos by remember { mutableStateOf("") }
     var kgSaco by remember { mutableStateOf("25") }
     fun recalcular() {

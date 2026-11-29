@@ -20,6 +20,9 @@ sealed interface Tela {
     data class Desconhecido(val lido: CodigoQR.Lido) : Tela
     data class ListaStatus(val status: Status) : Tela
     data class Feito(val palletId: Long, val mensagem: String) : Tela
+    data object Mais : Tela
+    data object Relatorio : Tela
+    data object Conferencia : Tela
 }
 
 class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
@@ -34,6 +37,26 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     var filtroCategoria by mutableStateOf<Categoria?>(null)
 
     val tela: Tela get() = pilha.last()
+
+    /** Última mistura/OP digitada, para não ter que digitar de novo em cada pallet. */
+    var ultimaMistura by mutableStateOf("")
+
+    /** Códigos lidos na conferência em andamento. */
+    var conferidos by mutableStateOf(setOf<String>())
+
+    init {
+        fazerBackupAutomatico()
+    }
+
+    /** Uma vez por dia salva uma cópia em Documentos/Estoque (fica no celular mesmo se desinstalar o app). */
+    fun fazerBackupAutomatico(forcar: Boolean = false) {
+        val agora = System.currentTimeMillis()
+        if (!forcar && agora - dados.ultimoBackupAuto < 20 * 60 * 60 * 1000L) return
+        if (dados.pallets.isEmpty() && !forcar) return
+        val ok = BackupAuto.salvar(getApplication(), backupJson())
+        if (ok) salvar(dados.copy(ultimoBackupAuto = agora))
+        if (forcar) aviso = if (ok) "Backup salvo em Documentos/Estoque" else "Não consegui salvar o backup"
+    }
 
     // ---------- Navegação ----------
     fun abrirAba(t: Tela) { pilha = listOf(t) }
@@ -119,10 +142,15 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Movimentos ----------
     /** Sai o pallet inteiro do estoque para a mistura. */
-    fun retirar(id: Long) {
+    fun retirar(id: Long, mistura: String = "") {
         val p = pallet(id) ?: return
         if (p.status != Status.ESTOQUE) return
-        registrar(p, p.copy(status = Status.RETIRADO, pesoRetirado = p.pesoAtual), TipoMov.RETIRADA, p.pesoAtual)
+        val mis = mistura.trim()
+        ultimaMistura = mis
+        registrar(
+            p, p.copy(status = Status.RETIRADO, pesoRetirado = p.pesoAtual), TipoMov.RETIRADA, p.pesoAtual,
+            if (mis.isNotEmpty()) "Mistura: $mis" else "",
+        )
         val m = material(p.materialId)
         aviso = "Removido p/ mistura: ${m?.titulo ?: ""} ${p.rotulo} (${kg(p.pesoAtual)})"
     }
@@ -180,6 +208,53 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
             )
         )
         aviso = "Desfeito: ${mov.tipo.rotulo.lowercase()}"
+    }
+
+    // ---------- Estoque mínimo ----------
+    fun minimoDe(nome: String): Double = dados.minimos[nome.trim().lowercase()] ?: 0.0
+
+    fun definirMinimo(nome: String, kgMin: Double) {
+        val chave = nome.trim().lowercase()
+        val novo = if (kgMin <= 0) dados.minimos - chave else dados.minimos + (chave to kgMin)
+        salvar(dados.copy(minimos = novo))
+    }
+
+    data class Falta(val nome: String, val temKg: Double, val minimoKg: Double)
+
+    /** Produtos com estoque abaixo do mínimo (somando todos os fornecedores). */
+    fun abaixoDoMinimo(): List<Falta> = dados.minimos.mapNotNull { (chave, min) ->
+        val mats = dados.materiais.filter { it.nome.trim().lowercase() == chave }
+        val ids = mats.map { it.id }.toSet()
+        val tem = dados.pallets.filter { it.materialId in ids && it.status == Status.ESTOQUE }.sumOf { it.pesoAtual }
+        if (tem < min) Falta(mats.firstOrNull()?.nome ?: chave, tem, min) else null
+    }.sortedBy { it.nome.lowercase() }
+
+    // ---------- Usar o mais antigo primeiro ----------
+    /** Pallet mais antigo do mesmo produto e fornecedor que ainda está no estoque. */
+    fun maisAntigoQue(p: Pallet): Pallet? = dados.pallets
+        .filter { it.materialId == p.materialId && it.status == Status.ESTOQUE && it.id != p.id && it.criadoEm < p.criadoEm }
+        .minByOrNull { it.criadoEm }
+
+    // ---------- Relatório ----------
+    data class Uso(val palletId: Long, val materialId: Long, val kg: Double, val data: Long, val mistura: String)
+
+    /** Quanto foi usado de verdade na mistura (saiu − sobrou), por volta/finalização. */
+    fun usos(): List<Uso> {
+        val lista = mutableListOf<Uso>()
+        dados.movimentos.groupBy { it.palletId }.forEach { (pid, movs) ->
+            val p = pallet(pid) ?: return@forEach
+            var saiu = 0.0
+            var mistura = ""
+            movs.sortedBy { it.data }.forEach { mv ->
+                when (mv.tipo) {
+                    TipoMov.RETIRADA -> { saiu = mv.peso; mistura = mv.obs.removePrefix("Mistura: ").takeIf { mv.obs.startsWith("Mistura: ") } ?: "" }
+                    TipoMov.RETORNO -> { lista += Uso(pid, p.materialId, (saiu - mv.peso).coerceAtLeast(0.0), mv.data, mistura); saiu = 0.0 }
+                    TipoMov.ACABOU -> { lista += Uso(pid, p.materialId, mv.peso, mv.data, mistura); saiu = 0.0 }
+                    else -> {}
+                }
+            }
+        }
+        return lista
     }
 
     fun excluir(id: Long) {
