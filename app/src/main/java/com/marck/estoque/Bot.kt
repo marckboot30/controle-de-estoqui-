@@ -101,6 +101,9 @@ class BotServico : Service() {
     private var vosk: SpeechService? = null
     private var google: SpeechRecognizer? = null
     private var pendente: Acao? = null
+    /** O Bot fez uma pergunta ("De qual material?"): a próxima fala completa o comando. */
+    private var prefixo: String? = null
+    private var repeticoes = 0
     private var tentativas = 0
     private var trava: PowerManager.WakeLock? = null
     private var carregando = false
@@ -208,6 +211,7 @@ class BotServico : Service() {
         pararGoogle()
         pararVosk()
         pendente = null
+        prefixo = null
         try {
             val rec = Recognizer(m, 16000f).apply { setWords(true) }
             vosk = SpeechService(rec, 16000f).also { it.startListening(ouvinteNome) }
@@ -262,7 +266,13 @@ class BotServico : Service() {
             vm.fala.falar("Este celular não tem reconhecimento de voz.") { ouvirNome() }
             return
         }
-        avisar(if (pendente != null) "Fale \"sim\" ou \"não\"" else "Ouvindo…")
+        avisar(
+            when {
+                pendente != null -> "Fale \"sim\" ou \"não\""
+                prefixo != null -> "Ouvindo a resposta…"
+                else -> "Ouvindo…"
+            }
+        )
         val sr = SpeechRecognizer.createSpeechRecognizer(this)
         google = sr
         sr.setRecognitionListener(object : android.speech.RecognitionListener {
@@ -303,6 +313,9 @@ class BotServico : Service() {
         } else if (pendente != null) {
             pendente = null
             vm.fala.falar("Cancelado.") { ouvirNome() }
+        } else if (prefixo != null) {
+            prefixo = null
+            vm.fala.falar("Não ouvi. Me chame de novo.") { ouvirNome() }
         } else {
             ouvirNome()
         }
@@ -318,7 +331,13 @@ class BotServico : Service() {
             }
             return
         }
-        when (val r = Interprete.interpretar(alts, vm.dados, null, vm.ultimaMistura)) {
+        val pre = prefixo
+        prefixo = null
+        if (pre != null && Interprete.recusou(alts)) {
+            vm.fala.falar("Tá bom.") { ouvirNome() }
+            return
+        }
+        when (val r = Interprete.interpretar(alts, vm.dados, null, vm.ultimaMistura, prefixo = pre)) {
             is Resultado.Ok -> when (val a = r.acao) {
                 is Acao.Responder -> vm.fala.falar(a.descricao) { ouvirNome() }
                 is Acao.Navegar -> vm.fala.falar("Pra isso, abra o app.") { ouvirNome() }
@@ -329,6 +348,16 @@ class BotServico : Service() {
                 }
             }
             is Resultado.Duvida -> vm.fala.falar(r.mensagem) { ouvirNome() }
+            is Resultado.Pergunta -> {
+                if (pre != null && r.prefixo == pre && ++repeticoes >= 2) {
+                    repeticoes = 0
+                    vm.fala.falar("Não entendi. Me chame de novo.") { ouvirNome() }
+                } else {
+                    if (pre == null) repeticoes = 0
+                    prefixo = r.prefixo
+                    vm.fala.falar(r.mensagem) { ouvirComando() }
+                }
+            }
             Resultado.NaoEntendi -> vm.fala.falar("Não entendi. Me chame de novo.") { ouvirNome() }
         }
     }

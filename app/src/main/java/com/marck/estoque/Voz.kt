@@ -194,7 +194,7 @@ fun ControleVoz(
     LaunchedEffect(vm.pedirEscuta) {
         if (vm.pedirEscuta) {
             vm.pedirEscuta = false
-            abrirMicrofone("Fale \"sim\" ou \"não\"")
+            abrirMicrofone(if (vm.prefixoPergunta != null) (vm.vozResposta ?: "Responda") else "Fale \"sim\" ou \"não\"")
         }
     }
 
@@ -251,12 +251,18 @@ fun ControleVoz(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { vm.fecharResposta() }) { Text("OK") } },
+            confirmButton = {
+                TextButton(onClick = { vm.fecharResposta() }) { Text(if (vm.prefixoPergunta != null) "Fechar" else "OK") }
+            },
             dismissButton = {
-                TextButton(onClick = { vm.fecharResposta(); abrirMicrofone(dicaDaTela(vm)) }) {
+                val respondendo = vm.prefixoPergunta != null
+                TextButton(onClick = {
+                    if (!respondendo) vm.fecharResposta()
+                    abrirMicrofone(if (respondendo) resposta else dicaDaTela(vm))
+                }) {
                     Icon(Icons.Filled.Mic, null)
                     Spacer(Modifier.width(4.dp))
-                    Text("Falar de novo")
+                    Text(if (respondendo) "Responder" else "Falar de novo")
                 }
             },
         )
@@ -277,6 +283,11 @@ private fun dicaDaTela(vm: EstoqueViewModel): String {
 internal fun TelaAjudaVoz(vm: EstoqueViewModel) {
     Pagina {
         Cabecalho("Comandos de voz", voltar = { vm.voltar() })
+        Text(
+            "Se faltar alguma coisa no que você falou, ele pergunta só o que falta (ex.: \"De qual fornecedor?\") " +
+                "e já abre o microfone para a resposta.",
+            fontSize = 15.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
         Text(
             "Toque no microfone laranja e fale. Antes de mudar o estoque, o app repete o que entendeu e pergunta " +
                 "\"Confirma?\". Responda \"sim\" ou \"não\", falando ou tocando.",
@@ -308,9 +319,11 @@ internal fun TelaAjudaVoz(vm: EstoqueViewModel) {
         )
         GrupoAjuda(
             "Perguntar (só responde, não muda nada)",
-            "\"Quanto tem de PP preto?\"",
-            "\"O que está faltando?\" · \"O que tem na mistura?\"",
-            "\"Quanto tem no estoque?\"",
+            "\"Quanto tem de PP preto da RG?\"",
+            "\"Quanto tem?\" → ele pergunta \"De qual material?\" e você responde",
+            "Produto com vários fornecedores: fala o total e pergunta qual (responda o fornecedor ou \"não\")",
+            "\"O que está faltando?\" · \"O que tem na mistura?\" (fala até 5)",
+            "\"Resumo geral\" (tudo do estoque)",
         )
         GrupoAjuda(
             "Abrir telas",

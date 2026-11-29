@@ -59,6 +59,10 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     /** Pede para a tela abrir o microfone (depois de perguntar "Confirma?"). */
     var pedirEscuta by mutableStateOf(false)
     private var tentativasSimNao = 0
+    /** O app fez uma pergunta ("De qual material?"): a próxima fala completa o comando. */
+    var prefixoPergunta by mutableStateOf<String?>(null)
+        private set
+    private var repeticoesPergunta = 0
     /** true quando usado pelo botão da tela inicial ou pelo Bot (sem as telas do app). */
     var semTela = false
     /** Pedido para abrir o app numa tela (vindo do botão da tela inicial). */
@@ -84,8 +88,15 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         vozOuvido = alternativas.first()
+        vozResposta = null
+        val prefixo = prefixoPergunta
+        prefixoPergunta = null
+        if (prefixo != null && Interprete.recusou(alternativas)) {
+            responder("Tá bom.")
+            return
+        }
         val palletAberto = (tela as? Tela.DetalhePallet)?.palletId
-        when (val r = Interprete.interpretar(alternativas, dados, palletAberto, ultimaMistura)) {
+        when (val r = Interprete.interpretar(alternativas, dados, palletAberto, ultimaMistura, prefixo = prefixo)) {
             is Resultado.Ok -> when (val a = r.acao) {
                 is Acao.Responder -> responder(a.descricao)
                 is Acao.Navegar -> {
@@ -99,6 +110,18 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             is Resultado.Duvida -> responder(r.mensagem)
+            is Resultado.Pergunta -> {
+                if (prefixo != null && r.prefixo == prefixo && ++repeticoesPergunta >= 2) {
+                    repeticoesPergunta = 0
+                    responder("Não entendi. Tente de novo, falando o comando inteiro.")
+                } else {
+                    if (prefixo == null) repeticoesPergunta = 0
+                    prefixoPergunta = r.prefixo
+                    vozResposta = r.mensagem
+                    // Já abre o microfone para a resposta
+                    fala.falar(r.mensagem) { if (prefixoPergunta != null && vozPendente == null) pedirEscuta = true }
+                }
+            }
             Resultado.NaoEntendi -> {
                 vozResposta = "Não entendi esse comando. Veja exemplos em Mais opções → Comandos de voz."
                 fala.falar("Não entendi. Tente de novo.")
@@ -113,6 +136,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
 
     fun fecharResposta() {
         vozResposta = null
+        prefixoPergunta = null
         fala.parar()
     }
 

@@ -32,6 +32,8 @@ sealed interface Acao {
 sealed interface Resultado {
     data class Ok(val acao: Acao) : Resultado
     data class Duvida(val mensagem: String) : Resultado
+    /** Falta um dado: pergunta e a próxima fala é juntada no fim de [prefixo]. */
+    data class Pergunta(val mensagem: String, val prefixo: String) : Resultado
     data object NaoEntendi : Resultado
 }
 
@@ -40,16 +42,34 @@ object Interprete {
     /** O reconhecimento devolve várias opções do que ouviu; usa a primeira que fizer sentido. */
     fun interpretar(
         alternativas: List<String>, d: Dados, palletAtual: Long?, ultimaMistura: String, kgSaco: Double = 25.0,
+        /** Resposta a uma pergunta do app ("De qual material?"): junta com o que já tinha sido falado. */
+        prefixo: String? = null,
     ): Resultado {
+        // Primeiro a resposta junto com a pergunta; só se nada fizer sentido, a fala sozinha
+        if (prefixo != null) {
+            val r = melhor(alternativas.map { "$prefixo $it" }, d, palletAtual, ultimaMistura, kgSaco)
+            if (r != Resultado.NaoEntendi) return r
+        }
+        return melhor(alternativas, d, palletAtual, ultimaMistura, kgSaco)
+    }
+
+    private fun melhor(frases: List<String>, d: Dados, palletAtual: Long?, ultimaMistura: String, kgSaco: Double): Resultado {
         var duvida: Resultado? = null
-        for (a in alternativas) {
+        for (a in frases) {
             when (val r = interpretar(a, d, palletAtual, ultimaMistura, kgSaco)) {
                 is Resultado.Ok -> return r
-                is Resultado.Duvida -> if (duvida == null) duvida = r
+                is Resultado.Duvida, is Resultado.Pergunta -> if (duvida == null) duvida = r
                 Resultado.NaoEntendi -> {}
             }
         }
         return duvida ?: Resultado.NaoEntendi
+    }
+
+    /** "não", "nenhum", "deixa pra lá" como resposta a uma pergunta. */
+    fun recusou(alternativas: List<String>): Boolean = alternativas.any {
+        val t = preparar(it)
+        t.matches(Regex("""(nao|nenhum|nenhuma|nada|deixa|deixa pra la|cancela|esquece|nao precisa|nao obrigado)( .*)?""")) &&
+            !Regex("""\d""").containsMatchIn(t)
     }
 
     fun interpretar(frase: String, d: Dados, palletAtual: Long?, ultimaMistura: String, kgSaco: Double = 25.0): Resultado {
@@ -61,6 +81,7 @@ object Interprete {
             tem(t, R_NAVEGAR) -> navegar(t)
             tem(t, R_DESFAZER) -> desfazer(c)
             tem(t, R_ACABOU) && !tem(t, R_PERGUNTA) -> acabou(c)
+            tem(t, R_RESUMO) -> ok(Acao.Responder(resumoGeral(d)))
             tem(t, R_PERGUNTA) -> consulta(c)
             tem(t, R_RETORNO) -> retorno(c)
             tem(t, R_AJUSTE) -> ajuste(c)
@@ -96,9 +117,9 @@ object Interprete {
                     "ex.: \"entrada de 800 quilos de PP preto da RG\". Produto novo é cadastrado pela tela Novo pallet."
             )
         }
-        if (alvo.size > 1) return duvida("De qual fornecedor? ${alvo.joinToString(" ou ") { it.titulo }}.")
+        if (alvo.size > 1) return escolher(c, alvo)
         val m = alvo.first()
-        val peso = c.pesoFalado() ?: return duvida("Quantos quilos chegaram de ${m.titulo}? Ex.: \"entrada de 800 quilos\".")
+        val peso = c.pesoFalado() ?: return pergunta("Quantos quilos chegaram de ${m.titulo}?", c.t)
         if (peso.valor <= 0) return duvida("O peso precisa ser maior que zero.")
         val prox = (c.d.pallets.filter { it.materialId == m.id }.maxOfOrNull { it.numero } ?: 0) + 1
         val sacos = if (peso.sacos != null) " (${numeroCampo(peso.sacos)} sacos de ${numeroCampo(c.kgSaco)} kg)" else ""
@@ -112,7 +133,7 @@ object Interprete {
 
     private fun retirada(c: Ctx): Resultado {
         val (p, erro) = c.pallet(setOf(Status.ESTOQUE), "no estoque", fifo = true)
-        if (p == null) return duvida(erro!!)
+        if (p == null) return erro!!
         if (p.status != Status.ESTOQUE) {
             return duvida("O ${nome(c, p)} não está no estoque (${p.status.rotulo.lowercase()}).")
         }
@@ -128,9 +149,10 @@ object Interprete {
 
     private fun retorno(c: Ctx): Resultado {
         val (p, erro) = c.pallet(setOf(Status.RETIRADO), "na mistura", fifo = false)
-        if (p == null) return duvida(erro!!)
+        if (p == null) return erro!!
         if (p.status != Status.RETIRADO) return duvida("O ${nome(c, p)} não está na mistura.")
-        val peso = c.pesoFalado(depoisDe = R_RETORNO) ?: return duvida("Quanto sobrou do ${nome(c, p)}? Saíram ${kg(p.pesoRetirado)}.")
+        val peso = c.pesoFalado(depoisDe = R_RETORNO)
+            ?: return pergunta("Quanto sobrou do ${nome(c, p)}? Saíram ${kg(p.pesoRetirado)}.", "${c.t} sobrou")
         if (peso.valor <= 0.0) return acabou(c)
         if (peso.valor > p.pesoRetirado) {
             return duvida("Sobrou ${kg(peso.valor)}? É mais do que saiu (${kg(p.pesoRetirado)}). Confira o peso.")
@@ -143,7 +165,7 @@ object Interprete {
 
     private fun acabou(c: Ctx): Resultado {
         val (p, erro) = c.pallet(setOf(Status.RETIRADO), "na mistura", fifo = false)
-        if (p == null) return duvida(erro!!)
+        if (p == null) return erro!!
         if (p.status == Status.ACABOU) return duvida("O ${nome(c, p)} já foi todo usado.")
         val usado = if (p.status == Status.RETIRADO) p.pesoRetirado else p.pesoAtual
         return ok(Acao.Acabou(p.id, "O ${nome(c, p)} foi todo usado (${kg(usado)}) e sai do estoque"))
@@ -151,11 +173,12 @@ object Interprete {
 
     private fun ajuste(c: Ctx): Resultado {
         val (p, erro) = c.pallet(emptySet(), "", fifo = false)
-        if (p == null) return duvida(erro!!)
+        if (p == null) return erro!!
         if (p.status != Status.ESTOQUE) {
             return duvida("O ${nome(c, p)} está ${p.status.rotulo.lowercase()}. Recontagem só com o pallet no estoque.")
         }
-        val peso = c.pesoFalado(depoisDe = R_AJUSTE) ?: return duvida("Qual o peso certo do ${nome(c, p)}?")
+        val peso = c.pesoFalado(depoisDe = R_AJUSTE)
+            ?: return pergunta("Qual o peso certo do ${nome(c, p)}?", "${c.t} recontagem")
         return ok(Acao.Ajustar(p.id, peso.valor, "Recontagem do ${nome(c, p)}: de ${kg(p.pesoAtual)} pra ${kg(peso.valor)}"))
     }
 
@@ -165,7 +188,7 @@ object Interprete {
         val explicito = c.palletExplicito()
         val pid = when {
             explicito.first != null -> explicito.first!!.id
-            explicito.second != null -> return duvida(explicito.second!!)
+            explicito.second != null -> return explicito.second!!
             c.atual != null -> c.atual.id
             else -> c.d.movimentos.filter { it.tipo in desfaziveis && ultimoDe(it.palletId)?.id == it.id }
                 .maxByOrNull { it.data }?.palletId ?: return duvida("Não tem nada para desfazer.")
@@ -188,11 +211,13 @@ object Interprete {
         if (mats.isEmpty() && tem(t, R_NA_MISTURA)) {
             val fora = d.pallets.filter { it.status == Status.RETIRADO }
             if (fora.isEmpty()) return ok(Acao.Responder("Não tem nenhum pallet na mistura agora."))
-            val lista = fora.groupBy { it.materialId }.entries.joinToString(". ") { (mid, ps) ->
+            val grupos = fora.groupBy { it.materialId }.entries.toList()
+            val maisGrupos = if (grupos.size > LIMITE) ". E mais ${grupos.size - LIMITE} produtos, veja na tela" else ""
+            val lista = grupos.take(LIMITE).joinToString(". ") { (mid, ps) ->
                 val m = d.materiais.firstOrNull { it.id == mid }
                 "${m?.titulo ?: "?"}: ${ps.sortedBy { it.numero }.joinToString(", ") { it.rotulo.lowercase() }}"
             }
-            return ok(Acao.Responder("Na mistura agora: ${qtdPallets(fora.size)}. $lista."))
+            return ok(Acao.Responder("Na mistura agora: ${qtdPallets(fora.size)}. $lista$maisGrupos."))
         }
         if (mats.isEmpty()) {
             c.atual?.let { p ->
@@ -203,7 +228,25 @@ object Interprete {
                 }
                 return ok(Acao.Responder("O ${nome(c, p)} $st."))
             }
-            return ok(Acao.Responder(resumoGeral(d)))
+            return pergunta("De qual material?", "quanto tem de")
+        }
+        if (mats.size > 1) {
+            // Vários fornecedores (ou produtos): fala só o total e pergunta qual
+            val ids = mats.map { it.id }.toSet()
+            val soma = d.pallets.filter { it.materialId in ids && it.status == Status.ESTOQUE }.sumOf { it.pesoAtual }
+            val mesmoNome = mats.map { it.nome.lowercase() }.distinct().size == 1
+            val mesmoForn = mats.map { it.fornecedor.lowercase() }.distinct().size == 1
+            return when {
+                mesmoNome -> pergunta(
+                    "${mats.first().nome}: ${kg(soma)} no total, de ${mats.size} fornecedores. Quer de algum? ${mats.joinToString(", ") { it.fornecedor }}.",
+                    "quanto tem de ${mats.first().nome} da",
+                )
+                mesmoForn -> pergunta(
+                    "${mats.first().fornecedor}: ${kg(soma)} no total, em ${mats.size} produtos. Quer de algum?",
+                    "quanto tem da ${mats.first().fornecedor} de",
+                )
+                else -> pergunta("${kg(soma)} no total. De qual material e fornecedor?", "quanto tem de")
+            }
         }
         val partes = mats.map { m ->
             val ps = d.pallets.filter { it.materialId == m.id }
@@ -231,7 +274,8 @@ object Interprete {
             if (tem < min) "$nome: tem ${kg(tem)}, o mínimo é ${kg(min)}" else null
         }
         if (faltas.isEmpty()) return ok(Acao.Responder("Nada abaixo do mínimo. Está tudo certo."))
-        return ok(Acao.Responder("Abaixo do mínimo: ${faltas.joinToString(". ")}."))
+        val mais = if (faltas.size > LIMITE) ". E mais ${faltas.size - LIMITE}, veja na tela" else ""
+        return ok(Acao.Responder("${qtdProdutos(faltas.size)} abaixo do mínimo. ${faltas.take(LIMITE).joinToString(". ")}$mais."))
     }
 
     private fun resumoGeral(d: Dados): String {
@@ -325,7 +369,7 @@ object Interprete {
         }
 
         /** Pallet citado diretamente: pelo código da etiqueta ou pelo número. (pallet, erro) */
-        fun palletExplicito(): Pair<Pallet?, String?> {
+        fun palletExplicito(): Pair<Pallet?, Resultado?> {
             d.pallets.firstOrNull { p -> regexDe(p.codigo)?.containsMatchIn(t) == true }?.let { return it to null }
             val num = R_PALLET_NUM.find(t)?.groupValues?.get(2)?.toIntOrNull()
                 // "tira o 3 do PP preto": número solto, sem a palavra "pallet"
@@ -342,37 +386,51 @@ object Interprete {
             if (porNumero.size == 1) return porNumero.first() to null
             if (porNumero.size > 1) {
                 val nomes = porNumero.mapNotNull { p -> d.materiais.firstOrNull { it.id == p.materialId }?.titulo }.distinct()
-                return null to "Tem pallet nº $num em mais de um produto: ${nomes.joinToString(" e ")}. Fale o produto e o fornecedor."
+                return null to pergunta("Tem pallet nº $num em mais de um produto: ${nomes.joinToString(" e ")}. De qual?", "$t de")
             }
             // Talvez falou o peso do pallet ("tira o de 800")
             val porPeso = base.filter { it.status != Status.ACABOU && it.pesoAtual == num.toDouble() }
             if (porPeso.size == 1) return porPeso.first() to null
             val de = if (mats.size == 1) " de ${mats.first().titulo}" else ""
-            return null to "Não achei o pallet nº $num$de."
+            return null to duvida("Não achei o pallet nº $num$de.")
         }
 
         /**
          * Qual pallet a frase quer dizer. Ordem: código/número falado → pallet aberto na tela →
          * pallets do produto falado com o status certo (na retirada, o mais antigo primeiro).
          */
-        fun pallet(status: Set<Status>, ondeTxt: String, fifo: Boolean): Pair<Pallet?, String?> {
+        fun pallet(status: Set<Status>, ondeTxt: String, fifo: Boolean): Pair<Pallet?, Resultado?> {
             val (exp, erro) = palletExplicito()
             if (exp != null || erro != null) return exp to erro
             val mats = materiais()
             if (atual != null && (mats.isEmpty() || mats.any { it.id == atual.materialId })) return atual to null
             if (mats.isEmpty()) {
-                return null to "Qual pallet? Escaneie a etiqueta e toque no microfone, ou fale o produto, o fornecedor e o número."
+                return null to pergunta("Qual material e fornecedor?", "$t de")
             }
-            if (status.isEmpty()) return null to "Qual o número do pallet de ${mats.joinToString(" ou ") { it.titulo }}?"
+            if (mats.size > 1 && mats.map { it.nome.lowercase() }.distinct().size == 1) return null to escolher(this, mats)
+            if (status.isEmpty()) return null to pergunta("Qual o número do pallet de ${mats.joinToString(" ou ") { it.titulo }}?", "$t pallet")
             val ids = mats.map { it.id }.toSet()
             val cand = d.pallets.filter { it.materialId in ids && it.status in status }.sortedBy { it.criadoEm }
-            if (cand.isEmpty()) return null to "Não tem pallet de ${mats.joinToString(" nem ") { it.titulo }} $ondeTxt."
+            if (cand.isEmpty()) return null to duvida("Não tem pallet de ${mats.joinToString(" nem ") { it.titulo }} $ondeTxt.")
             if (cand.map { it.materialId }.distinct().size > 1) {
-                return null to "De qual fornecedor? ${mats.filter { m -> cand.any { it.materialId == m.id } }.joinToString(" ou ") { it.titulo }}."
+                return null to escolher(this, mats.filter { m -> cand.any { it.materialId == m.id } })
             }
             if (cand.size == 1 || fifo) return cand.first() to null
-            return null to "Tem ${qtdPallets(cand.size)} de ${mats.first().titulo} $ondeTxt: " +
-                "${cand.sortedBy { it.numero }.joinToString(", ") { it.rotulo.lowercase() }}. Qual é o número?"
+            return null to pergunta(
+                "Tem ${qtdPallets(cand.size)} de ${mats.first().titulo} $ondeTxt: " +
+                    "${cand.sortedBy { it.numero }.take(6).joinToString(", ") { it.rotulo.lowercase() }}. Qual é o número?",
+                "$t pallet",
+            )
+        }
+    }
+
+    /** Pergunta qual fornecedor (mesmo produto) ou qual produto. */
+    private fun escolher(c: Ctx, mats: List<Material>): Resultado {
+        val mesmoNome = mats.map { it.nome.lowercase() }.distinct().size == 1
+        return if (mesmoNome) {
+            pergunta("${mats.first().nome} de qual fornecedor? ${mats.joinToString(" ou ") { it.fornecedor }}?", "${c.t} da")
+        } else {
+            pergunta("Qual deles? ${mats.take(LIMITE).joinToString(" ou ") { it.titulo }}?", "${c.t} de")
         }
     }
 
@@ -450,6 +508,9 @@ object Interprete {
     private fun tem(t: String, r: Regex) = r.containsMatchIn(t)
     private fun ok(a: Acao) = Resultado.Ok(a)
     private fun duvida(m: String) = Resultado.Duvida(m)
+    private fun pergunta(m: String, prefixo: String) = Resultado.Pergunta(m, prefixo)
+    private fun qtdProdutos(n: Int) = "$n produto" + if (n == 1) "" else "s"
+    private const val LIMITE = 5
     private fun qtdPallets(n: Int) = "$n pallet" + if (n == 1) "" else "s"
 
     private val R_NUMERO = Regex(
@@ -459,6 +520,7 @@ object Interprete {
     private val R_O_NUM = Regex("""\b(o|do) (\d{1,3})\b(?!\s*(kg|quilo|kilo|saco|saca|ton))""")
     private val R_MISTURA_NUM = Regex("""\b(op|o p|ordem de producao|ordem|mistura|lote)\s+(numero\s+)?(\d+[a-z]?)\b""")
 
+    private val R_RESUMO = Regex("""\b(resumo|tudo que tem|tudo o que tem|estoque todo|estoque inteiro|geral)\b""")
     private val R_AJUDA = Regex("""\b(ajuda|comandos|o que (eu )?posso falar|como (eu )?falo)\b""")
     private val R_NAVEGAR = Regex("""\b(abr\w+|mostra\w*|vai para|vai pra|ir para|ir pra)\b.*\b(escane\w*|camera|historico|relatorio|consumo|conferencia|estoque)\b|^(escanear|camera|historico|relatorio|conferencia)$""")
     private val R_DESFAZER = Regex("""\b(desfaz\w*|desfac\w*|foi engano|cancela\w* (a |o )?ultim\w*)\b""")
