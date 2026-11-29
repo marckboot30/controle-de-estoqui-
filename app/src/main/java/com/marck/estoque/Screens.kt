@@ -199,7 +199,7 @@ internal fun Cabecalho(titulo: String, voltar: (() -> Unit)? = null, acoes: @Com
 @Composable
 internal fun Pagina(conteudo: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp),
         content = conteudo,
     )
 }
