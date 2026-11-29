@@ -62,8 +62,10 @@ object Etiquetas {
 
         negrito.textSize = 48f
         y = escrever(c, p.rotulo, x, y + 26f, largura, negrito, 1)
-        normal.textSize = 30f
-        escrever(c, p.codigo + " · " + dataCurta(p.criadoEm), x, y + 4f, largura, normal, 1)
+        normal.textSize = 32f
+        y = escrever(c, p.codigo, x, y + 4f, largura, normal, 1)
+        normal.textSize = 28f
+        escrever(c, "Entrada " + dataCurta(p.criadoEm), x, y, largura, normal, 1)
 
         // Moldura para recortar
         val borda = Paint().apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 4f }

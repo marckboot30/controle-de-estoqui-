@@ -56,7 +56,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         val f = fornecedor.trim()
         dados.materiais.firstOrNull { it.nome.equals(n, true) && it.fornecedor.equals(f, true) }
             ?.let { return it }
-        val m = Material(dados.proximoId, n, f)
+        val m = Material(dados.proximoId, n, f, siglaPara(n, f, dados.materiais.map { it.sigla }))
         salvar(dados.copy(materiais = dados.materiais + m, proximoId = dados.proximoId + 1))
         return m
     }
@@ -65,7 +65,8 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         // Cada material/fornecedor tem a sua contagem: 1, 2, 3…
         var numero = (dados.pallets.filter { it.materialId == materialId }.maxOfOrNull { it.numero } ?: 0) + 1
         val existentes = dados.pallets.map { it.codigo.uppercase() }.toSet()
-        fun codigoDe(n: Int) = "M$materialId-" + n.toString().padStart(3, '0')
+        val sigla = material(materialId)?.sigla?.ifBlank { null } ?: "M$materialId"
+        fun codigoDe(n: Int) = "$sigla-" + n.toString().padStart(3, '0')
         var codigo = codigoFixo ?: codigoDe(numero)
         if (codigoFixo == null) {
             while (codigo.uppercase() in existentes) codigo = codigoDe(++numero)

@@ -477,7 +477,7 @@ private fun TelaEscanear(vm: EstoqueViewModel) {
             title = { Text("Digitar código") },
             text = {
                 Column {
-                    Text("Use quando a etiqueta estiver suja ou rasgada. O código fica embaixo do número do pallet (ex.: M2-001).")
+                    Text("Use quando a etiqueta estiver suja ou rasgada. O código fica embaixo do número do pallet (ex.: VIT-PPP-002).")
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = codigo,

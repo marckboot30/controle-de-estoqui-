@@ -9,8 +9,28 @@ import java.util.Date
 import java.util.Locale
 
 /** Material de um fornecedor, cadastrado só uma vez. Ex.: "PP preto" da "Vitaciclo". */
-data class Material(val id: Long, val nome: String, val fornecedor: String) {
+data class Material(val id: Long, val nome: String, val fornecedor: String, val sigla: String = "") {
     val titulo: String get() = "$nome – $fornecedor"
+}
+
+/**
+ * Sigla do material para o código da etiqueta: fornecedor + material.
+ * Ex.: "Vita Ciclo" + "PP preto" = VIT-PPP · "RG" + "Margarina" = RG-MAR
+ */
+fun siglaPara(nome: String, fornecedor: String, existentes: Collection<String>): String {
+    fun limpar(t: String) = java.text.Normalizer.normalize(t, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}"), "").uppercase()
+    val f = limpar(fornecedor).filter { it.isLetterOrDigit() }.take(3).ifEmpty { "FOR" }
+    val palavras = limpar(nome).split(Regex("[^A-Z0-9]+")).filter { it.isNotEmpty() }
+    var m = ""
+    palavras.forEachIndexed { i, w -> m += if (i == 0) (if (w.length <= 4) w else w.take(3)) else w.take(1) }
+    m = m.take(5).ifEmpty { "MAT" }
+    val base = "$f-$m"
+    var sigla = base
+    var n = 2
+    val usadas = existentes.map { it.uppercase() }.toSet()
+    while (sigla in usadas) sigla = base + n++
+    return sigla
 }
 
 enum class Status(val rotulo: String) {
@@ -68,7 +88,7 @@ data class Dados(
         put("proximoPallet", proximoPallet)
         put("materiais", JSONArray().apply {
             materiais.forEach {
-                put(JSONObject().put("id", it.id).put("nome", it.nome).put("fornecedor", it.fornecedor))
+                put(JSONObject().put("id", it.id).put("nome", it.nome).put("fornecedor", it.fornecedor).put("sigla", it.sigla))
             }
         })
         put("pallets", JSONArray().apply {
@@ -105,8 +125,12 @@ data class Dados(
 
     companion object {
         fun deJson(o: JSONObject): Dados {
-            val mats = o.getJSONArray("materiais").objetos().map {
-                Material(it.getLong("id"), it.getString("nome"), it.getString("fornecedor"))
+            val mats = mutableListOf<Material>()
+            o.getJSONArray("materiais").objetos().forEach {
+                val nome = it.getString("nome")
+                val forn = it.getString("fornecedor")
+                val sigla = it.optString("sigla", "").ifBlank { siglaPara(nome, forn, mats.map { m -> m.sigla }) }
+                mats += Material(it.getLong("id"), nome, forn, sigla)
             }
             val pals = o.getJSONArray("pallets").objetos().map {
                 Pallet(
