@@ -21,6 +21,7 @@ sealed interface Tela {
     data class ListaStatus(val status: Status) : Tela
     data class Feito(val palletId: Long, val mensagem: String) : Tela
     data object Mais : Tela
+    data class EtiquetasLote(val palletIds: List<Long>) : Tela
     data object Relatorio : Tela
     data object Conferencia : Tela
     data object AjudaVoz : Tela
@@ -263,6 +264,19 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
 
     fun mudarCategoria(materialId: Long, categoria: Categoria) {
         salvar(dados.copy(materiais = dados.materiais.map { if (it.id == materialId) it.copy(categoria = categoria) else it }))
+    }
+
+    /** Vários pallets iguais de uma vez (mesmo produto, fornecedor e peso), cada um com seu Nº e etiqueta. */
+    fun criarPallets(materialId: Long, peso: Double, quantidade: Int): List<Pallet> =
+        (1..quantidade.coerceIn(1, 500)).map { criarPallet(materialId, peso) }
+
+    /** Corrige nome, fornecedor ou código de um produto (as etiquetas já impressas continuam valendo). */
+    fun editarMaterial(id: Long, nome: String, fornecedor: String, codigoProduto: String) {
+        if (nome.isBlank() || fornecedor.isBlank()) return
+        salvar(dados.copy(materiais = dados.materiais.map {
+            if (it.id == id) it.copy(nome = nome.trim(), fornecedor = fornecedor.trim(), codigoProduto = codigoProduto.trim()) else it
+        }))
+        aviso = "Produto atualizado"
     }
 
     fun criarPallet(materialId: Long, peso: Double, codigoFixo: String? = null): Pallet {

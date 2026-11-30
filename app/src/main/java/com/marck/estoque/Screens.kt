@@ -147,6 +147,7 @@ fun App(vm: EstoqueViewModel) {
                 is Tela.Desconhecido -> TelaDesconhecido(vm, t.lido)
                 is Tela.ListaStatus -> TelaListaStatus(vm, t.status)
                 is Tela.Feito -> TelaFeito(vm, t.palletId, t.mensagem)
+                is Tela.EtiquetasLote -> TelaEtiquetasLote(vm, t.palletIds)
                 Tela.Mais -> TelaMais(vm)
                 Tela.Relatorio -> TelaRelatorio(vm)
                 Tela.Conferencia -> TelaConferencia(vm)
@@ -535,6 +536,7 @@ private fun TelaListaPallets(vm: EstoqueViewModel, materialId: Long) {
                 }
             }
             item { LinhaMinimo(vm, m.nome) }
+            item { EditarProduto(vm, m) }
         }
         item {
             Text(
@@ -708,6 +710,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
     var linhas by remember { mutableStateOf<List<String>>(emptyList()) }
     var alvo by remember { mutableStateOf(Alvo.FORNECEDOR) }
     var lendo by remember { mutableStateOf(false) }
+    var quantidade by remember { mutableStateOf("1") }
     var categoria by remember { mutableStateOf(vm.filtroCategoria ?: Categoria.RECICLADO) }
     var filtroLista by remember { mutableStateOf(vm.filtroCategoria) }
 
@@ -874,10 +877,11 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                                 .fillMaxWidth()
                                 .border(1.dp, Cores.CinzaClaro, RoundedCornerShape(8.dp))
                                 .clickable {
+                                    val texto = semRotulo(linha)
                                     when (alvo) {
-                                        Alvo.MATERIAL -> nome = linha
-                                        Alvo.FORNECEDOR -> { fornecedor = linha; fornecedorSel = null }
-                                        Alvo.CODIGO -> codigoProduto = linha
+                                        Alvo.MATERIAL -> nome = texto
+                                        Alvo.FORNECEDOR -> { fornecedor = texto; fornecedorSel = null }
+                                        Alvo.CODIGO -> codigoProduto = texto
                                     }
                                     // Passa para o próximo campo vazio, na ordem fornecedor → produto → código
                                     alvo = when {
@@ -888,7 +892,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                                     }
                                 },
                         ) {
-                            val usadoEm = when (linha) {
+                            val usadoEm = when (semRotulo(linha)) {
                                 fornecedor -> "Fornecedor"
                                 nome -> "Produto"
                                 codigoProduto -> "Código"
@@ -1011,16 +1015,60 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                 modifier = Modifier.weight(1f),
             )
         }
-        Spacer(Modifier.height(24.dp))
-
+        Spacer(Modifier.height(16.dp))
+        Titulo("3. Quantos pallets iguais?")
+        Text(
+            "Se chegaram vários pallets do mesmo produto, fornecedor e peso, coloque a quantidade: " +
+                "o app cria todos de uma vez, cada um com seu número e sua etiqueta.",
+            color = Cores.Cinza, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedButton(
+                onClick = { quantidade = ((quantidade.toIntOrNull() ?: 1) - 1).coerceAtLeast(1).toString() },
+                shape = RoundedCornerShape(14.dp), modifier = Modifier.size(58.dp),
+                contentPadding = PaddingValues(0.dp),
+            ) { Text("−", fontSize = 26.sp) }
+            OutlinedTextField(
+                value = quantidade,
+                onValueChange = { v -> quantidade = v.filter { it.isDigit() }.take(3) },
+                label = { Text("Pallets") }, singleLine = true,
+                textStyle = MaterialTheme.typography.headlineSmall.copy(textAlign = TextAlign.Center),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(
+                onClick = { quantidade = ((quantidade.toIntOrNull() ?: 0) + 1).coerceAtMost(500).toString() },
+                shape = RoundedCornerShape(14.dp), modifier = Modifier.size(58.dp),
+                contentPadding = PaddingValues(0.dp),
+            ) { Text("+", fontSize = 26.sp) }
+        }
+        val qtd = (quantidade.toIntOrNull() ?: 0).coerceAtMost(500)
         val pesoNum = lerNumero(peso)
-        val pronto = pesoNum != null && pesoNum > 0 &&
+        if (qtd > 1 && pesoNum != null && pesoNum > 0) {
+            Text(
+                "Total: $qtd pallets × ${kg(pesoNum)} = ${kg(qtd * pesoNum)}",
+                fontWeight = FontWeight.Bold, color = Cores.Verde,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+
+        val pronto = pesoNum != null && pesoNum > 0 && qtd >= 1 &&
             (if (novo) nome.isNotBlank() && (fornecedorSel ?: fornecedor).isNotBlank() else selecionado != null)
-        BotaoGrande("Gerar etiqueta", Icons.Filled.QrCode, habilitado = pronto) {
+        BotaoGrande(if (qtd > 1) "Gerar $qtd etiquetas" else "Gerar etiqueta", Icons.Filled.QrCode, habilitado = pronto) {
             val mId = if (novo) vm.criarMaterial(nome, fornecedorSel ?: fornecedor, codigoProduto, categoria).id else selecionado
             if (mId != null && pesoNum != null) {
-                val p = vm.criarPallet(mId, pesoNum)
-                vm.ir(Tela.Etiqueta(p.id, nova = true))
+                if (qtd > 1) {
+                    val ps = vm.criarPallets(mId, pesoNum, qtd)
+                    vm.ir(Tela.EtiquetasLote(ps.map { it.id }))
+                } else {
+                    val p = vm.criarPallet(mId, pesoNum)
+                    vm.ir(Tela.Etiqueta(p.id, nova = true))
+                }
             }
         }
     }
@@ -1602,6 +1650,104 @@ internal fun CalculoSacos(rotuloSacos: String, aoCalcular: (String) -> Unit) {
             label = { Text("kg por saco") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+
+/** "FORNECEDOR: MHC" -> "MHC" · "MATERIAL: PP RANDOM" -> "PP RANDOM" (tira o rótulo da etiqueta). */
+internal fun semRotulo(linha: String): String {
+    val i = linha.indexOf(':')
+    if (i <= 0 || i > 20) return linha.trim()
+    val antes = linha.substring(0, i)
+    val depois = linha.substring(i + 1).trim()
+    return if (depois.isNotEmpty() && antes.all { it.isLetter() || it == ' ' || it == '.' || it == '/' }) depois else linha.trim()
+}
+
+// =====================================================================
+// Vários pallets de uma vez
+// =====================================================================
+
+@Composable
+private fun TelaEtiquetasLote(vm: EstoqueViewModel, ids: List<Long>) {
+    val ctx = LocalContext.current
+    val itens = ids.mapNotNull { id -> vm.pallet(id)?.let { p -> vm.material(p.materialId)?.let { m -> p to m } } }
+    if (itens.isEmpty()) {
+        Column {
+            Cabecalho("Etiquetas", voltar = { vm.voltar() })
+            Text("Esses pallets foram excluídos.", modifier = Modifier.padding(16.dp))
+        }
+        return
+    }
+    val m = itens.first().second
+    val nums = itens.map { it.first.numero }
+    Pagina {
+        Cabecalho("${itens.size} etiquetas prontas", voltar = { vm.voltar() })
+        Card(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = Cores.VerdeClaro),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text(m.nome, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(m.fornecedor, color = Cores.Cinza)
+                Spacer(Modifier.height(6.dp))
+                Text("${itens.size} pallets × ${kg(itens.first().first.pesoEntrada)} = ${kg(itens.sumOf { it.first.pesoEntrada })}", fontWeight = FontWeight.SemiBold)
+                Text("Nº ${nums.min()} até Nº ${nums.max()}", color = Cores.Cinza)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        BotaoGrande("Imprimir todas", Icons.Filled.Print) { Etiquetas.imprimirVarias(ctx, itens) }
+        Spacer(Modifier.height(8.dp))
+        BotaoSecundario("Enviar todas p/ app da impressora", Icons.Filled.Share) { Etiquetas.compartilharVarias(ctx, itens, comoPdf = false) }
+        Spacer(Modifier.height(8.dp))
+        BotaoSecundario("Enviar todas em PDF", Icons.Filled.Share) { Etiquetas.compartilharVarias(ctx, itens, comoPdf = true) }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = { vm.abrirAba(Tela.Estoque) }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Concluir") }
+        Titulo("Cada etiqueta")
+        itens.forEach { (p, mm) ->
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.ir(Tela.Etiqueta(p.id, nova = false)) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("${mm.nome} ${p.rotulo}", fontWeight = FontWeight.SemiBold)
+                    Text(p.codigo, color = Cores.Cinza, fontSize = 13.sp)
+                }
+                Text(kg(p.pesoAtual))
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Cores.CinzaClaro)
+        }
+    }
+}
+
+
+@Composable
+private fun EditarProduto(vm: EstoqueViewModel, m: Material) {
+    var abrir by remember { mutableStateOf(false) }
+    TextButton(onClick = { abrir = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+        Icon(Icons.Filled.Edit, null)
+        Spacer(Modifier.width(4.dp))
+        Text("Corrigir nome, fornecedor ou código")
+    }
+    if (abrir) {
+        var nome by remember { mutableStateOf(m.nome) }
+        var forn by remember { mutableStateOf(m.fornecedor) }
+        var cod by remember { mutableStateOf(m.codigoProduto) }
+        AlertDialog(
+            onDismissRequest = { abrir = false },
+            title = { Text("Corrigir produto") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(forn, { forn = it }, label = { Text("Fornecedor") }, singleLine = true)
+                    OutlinedTextField(nome, { nome = it }, label = { Text("Produto") }, singleLine = true)
+                    OutlinedTextField(cod, { cod = it }, label = { Text("Código do produto") }, singleLine = true)
+                    Text("As etiquetas já coladas continuam funcionando.", fontSize = 13.sp, color = Cores.Cinza)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { vm.editarMaterial(m.id, nome, forn, cod); abrir = false }) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = { abrir = false }) { Text("Cancelar") } },
         )
     }
 }

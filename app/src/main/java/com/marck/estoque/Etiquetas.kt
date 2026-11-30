@@ -110,6 +110,86 @@ object Etiquetas {
         enviarArquivo(ctx, arq, "image/png", "Enviar etiqueta para…")
     }
 
+    /** Gera um PDF com uma etiqueta por página (100 x 60 mm). */
+    private fun pdfDeEtiquetas(ctx: Context, itens: List<Pair<Pallet, Material>>): File {
+        val doc = android.graphics.pdf.PdfDocument()
+        val w = 283 // 100 mm em pontos
+        val h = 170 // 60 mm
+        itens.forEachIndexed { i, (p, m) ->
+            val pagina = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(w, h, i + 1).create())
+            val bmp = etiqueta(p, m)
+            pagina.canvas.drawBitmap(bmp, null, android.graphics.Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
+            bmp.recycle()
+            doc.finishPage(pagina)
+        }
+        val pasta = File(ctx.cacheDir, "etiquetas").apply { mkdirs() }
+        val arq = File(pasta, "etiquetas-${System.currentTimeMillis()}.pdf")
+        arq.outputStream().use { doc.writeTo(it) }
+        doc.close()
+        return arq
+    }
+
+    /** Imprime todas as etiquetas de uma vez (uma por página). */
+    fun imprimirVarias(ctx: Context, itens: List<Pair<Pallet, Material>>) {
+        val pdf = pdfDeEtiquetas(ctx, itens)
+        val gerenciador = ctx.getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager
+        val adaptador = object : android.print.PrintDocumentAdapter() {
+            override fun onLayout(
+                antigo: android.print.PrintAttributes?, novo: android.print.PrintAttributes?,
+                cancelar: android.os.CancellationSignal?, retorno: android.print.PrintDocumentAdapter.LayoutResultCallback?, extras: android.os.Bundle?,
+            ) {
+                if (cancelar?.isCanceled == true) { retorno?.onLayoutCancelled(); return }
+                val info = android.print.PrintDocumentInfo.Builder("etiquetas.pdf")
+                    .setContentType(android.print.PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                    .setPageCount(itens.size)
+                    .build()
+                retorno?.onLayoutFinished(info, true)
+            }
+
+            override fun onWrite(
+                paginas: Array<out android.print.PageRange>?, destino: android.os.ParcelFileDescriptor?,
+                cancelar: android.os.CancellationSignal?, retorno: android.print.PrintDocumentAdapter.WriteResultCallback?,
+            ) {
+                try {
+                    pdf.inputStream().use { entrada ->
+                        java.io.FileOutputStream(destino!!.fileDescriptor).use { saida -> entrada.copyTo(saida) }
+                    }
+                    retorno?.onWriteFinished(arrayOf(android.print.PageRange.ALL_PAGES))
+                } catch (e: Exception) {
+                    retorno?.onWriteFailed(e.message)
+                }
+            }
+        }
+        val atributos = android.print.PrintAttributes.Builder()
+            .setMediaSize(android.print.PrintAttributes.MediaSize("ETQ100x60", "Etiqueta 100x60", 3937, 2362))
+            .setMinMargins(android.print.PrintAttributes.Margins.NO_MARGINS)
+            .build()
+        gerenciador.print("Etiquetas (${itens.size})", adaptador, atributos)
+    }
+
+    /** Manda todas as etiquetas: imagens (para o app da impressora) ou o PDF. */
+    fun compartilharVarias(ctx: Context, itens: List<Pair<Pallet, Material>>, comoPdf: Boolean) {
+        if (comoPdf) {
+            enviarArquivo(ctx, pdfDeEtiquetas(ctx, itens), "application/pdf", "Enviar etiquetas (PDF)…")
+            return
+        }
+        val pasta = File(ctx.cacheDir, "etiquetas").apply { mkdirs() }
+        val uris = ArrayList<android.net.Uri>()
+        itens.forEach { (p, m) ->
+            val bmp = etiqueta(p, m)
+            val arq = File(pasta, "etiqueta-${p.codigo}.png")
+            arq.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+            uris += FileProvider.getUriForFile(ctx, ctx.packageName + ".arquivos", arq)
+        }
+        val i = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/png"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(Intent.createChooser(i, "Enviar etiquetas para…"))
+    }
+
     fun enviarArquivo(ctx: Context, arq: File, tipo: String, titulo: String) {
         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".arquivos", arq)
         val i = Intent(Intent.ACTION_SEND).apply {
