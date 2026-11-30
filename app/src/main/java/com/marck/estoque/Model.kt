@@ -65,6 +65,8 @@ data class Pallet(
     val criadoEm: Long,
     /** Quanto saiu do estoque na última retirada (para perguntar quanto sobrou na volta). */
     val pesoRetirado: Double = 0.0,
+    /** Lote do fornecedor (muda a cada entrega). */
+    val lote: String = "",
     /** Numeração própria de cada material/fornecedor: PP preto da RG nº 1, 2, 3… */
     val numero: Int = 0,
 ) {
@@ -124,6 +126,7 @@ data class Dados(
                         .put("criadoEm", it.criadoEm)
                         .put("pesoRetirado", it.pesoRetirado)
                         .put("numero", it.numero)
+                        .put("lote", it.lote)
                 )
             }
         })
@@ -164,6 +167,7 @@ data class Dados(
                     criadoEm = it.getLong("criadoEm"),
                     pesoRetirado = it.optDouble("pesoRetirado", 0.0),
                     numero = it.optInt("numero", 0),
+                    lote = it.optString("lote", ""),
                 )
             }.let(::numerar)
             val movs = o.getJSONArray("movimentos").objetos().map {

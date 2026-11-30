@@ -270,19 +270,29 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Vários pallets iguais de uma vez (mesmo produto, fornecedor e peso), cada um com seu Nº e etiqueta. */
-    fun criarPallets(materialId: Long, peso: Double, quantidade: Int): List<Pallet> =
-        (1..quantidade.coerceIn(1, 500)).map { criarPallet(materialId, peso) }
+    fun criarPallets(materialId: Long, peso: Double, quantidade: Int, lote: String = ""): List<Pallet> =
+        (1..quantidade.coerceIn(1, 500)).map { criarPallet(materialId, peso, lote = lote) }
+
+    /** Informa ou corrige o lote de um pallet. */
+    fun editarLote(palletId: Long, lote: String) {
+        salvar(dados.copy(pallets = dados.pallets.map { if (it.id == palletId) it.copy(lote = lote.trim()) else it }))
+        aviso = if (lote.isBlank()) "Lote apagado" else "Lote salvo: ${lote.trim()}"
+    }
 
     /** Corrige nome, fornecedor ou código de um produto (as etiquetas já impressas continuam valendo). */
     fun editarMaterial(id: Long, nome: String, fornecedor: String, codigoProduto: String) {
         if (nome.isBlank() || fornecedor.isBlank()) return
         salvar(dados.copy(materiais = dados.materiais.map {
-            if (it.id == id) it.copy(nome = nome.trim(), fornecedor = fornecedor.trim(), codigoProduto = codigoProduto.trim()) else it
+            if (it.id == id) {
+                // Sigla nova só para os próximos pallets (os já etiquetados mantêm o código)
+                val sigla = siglaPara(nome.trim(), fornecedor.trim(), dados.materiais.filter { o -> o.id != id }.map { o -> o.sigla })
+                it.copy(nome = nome.trim(), fornecedor = fornecedor.trim(), codigoProduto = codigoProduto.trim(), sigla = sigla)
+            } else it
         }))
         aviso = "Produto atualizado"
     }
 
-    fun criarPallet(materialId: Long, peso: Double, codigoFixo: String? = null): Pallet {
+    fun criarPallet(materialId: Long, peso: Double, codigoFixo: String? = null, lote: String = ""): Pallet {
         // Cada material/fornecedor tem a sua contagem: 1, 2, 3…
         var numero = (dados.pallets.filter { it.materialId == materialId }.maxOfOrNull { it.numero } ?: 0) + 1
         val existentes = dados.pallets.map { it.codigo.uppercase() }.toSet()
@@ -293,7 +303,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
             while (codigo.uppercase() in existentes) codigo = codigoDe(++numero)
         }
         val id = dados.proximoId
-        val p = Pallet(id, codigo, materialId, peso, peso, Status.ESTOQUE, agora(), numero = numero)
+        val p = Pallet(id, codigo, materialId, peso, peso, Status.ESTOQUE, agora(), numero = numero, lote = lote.trim())
         val tipo = if (codigoFixo != null) TipoMov.IMPORTADO else TipoMov.ENTRADA
         val mov = Movimento(id + 1, id, tipo, peso, peso, agora())
         salvar(

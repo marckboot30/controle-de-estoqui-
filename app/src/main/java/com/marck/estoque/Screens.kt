@@ -451,6 +451,7 @@ private fun TelaListaStatus(vm: EstoqueViewModel, status: Status) {
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text("${m?.fornecedor ?: ""} · ${p.rotulo}", fontSize = 16.sp)
+                                if (p.lote.isNotBlank()) Text("Lote ${p.lote}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     if (saiu != null) "Saiu em ${dataHora(saiu)}" else "Entrada ${dataCurta(p.criadoEm)}",
                                     color = Cores.Cinza, fontSize = 13.sp,
@@ -575,6 +576,7 @@ private fun TelaListaPallets(vm: EstoqueViewModel, materialId: Long) {
                         Text(p.rotulo, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         Text("Entrada ${dataCurta(p.criadoEm)} · ${kg(p.pesoEntrada)}", color = Cores.Cinza, fontSize = 13.sp)
                         Text("Código ${p.codigo}", color = Cores.Cinza, fontSize = 12.sp)
+                        if (p.lote.isNotBlank()) Text("Lote ${p.lote}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(6.dp))
                         StatusChip(p.status)
                     }
@@ -709,7 +711,7 @@ private fun BotaoRedondo(icone: ImageVector, rotulo: String, aoClicar: () -> Uni
 // Novo pallet
 // =====================================================================
 
-private enum class Alvo(val rotulo: String) { FORNECEDOR("Fornecedor"), MATERIAL("Produto"), CODIGO("Código") }
+private enum class Alvo(val rotulo: String) { FORNECEDOR("Fornecedor"), MATERIAL("Produto"), LOTE("Lote"), CODIGO("Código") }
 
 @Composable
 private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
@@ -732,6 +734,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
     var alvo by remember { mutableStateOf(Alvo.FORNECEDOR) }
     var lendo by remember { mutableStateOf(false) }
     var quantidade by remember { mutableStateOf("1") }
+    var lote by remember { mutableStateOf("") }
     var categoria by remember { mutableStateOf(vm.filtroCategoria ?: Categoria.RECICLADO) }
     var filtroLista by remember { mutableStateOf(vm.filtroCategoria) }
 
@@ -751,8 +754,14 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
             }
             val tudo = normalizar(lidas.joinToString(" "))
             // 1) Já conhece esse produto pelo código da etiqueta? Seleciona direto.
+            acharLote(lidas)?.let { lote = it }
             val conhecido = vm.dados.materiais.firstOrNull {
                 normalizar(it.codigoProduto).length >= 3 && tudo.contains(normalizar(it.codigoProduto))
+            } ?: vm.dados.materiais.firstOrNull {
+                // Ou pelo nome do produto + fornecedor escritos na etiqueta
+                val n = normalizar(semRotulo(it.nome))
+                val f = normalizar(semRotulo(it.fornecedor))
+                n.length >= 4 && f.length >= 2 && tudo.contains(n) && tudo.contains(f)
             }
             if (conhecido != null) {
                 novo = false
@@ -903,11 +912,13 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                                         Alvo.MATERIAL -> nome = texto
                                         Alvo.FORNECEDOR -> { fornecedor = texto; fornecedorSel = null }
                                         Alvo.CODIGO -> codigoProduto = texto
+                                        Alvo.LOTE -> lote = texto
                                     }
                                     // Passa para o próximo campo vazio, na ordem fornecedor → produto → código
                                     alvo = when {
                                         fornecedorSel == null && fornecedor.isBlank() -> Alvo.FORNECEDOR
                                         nome.isBlank() -> Alvo.MATERIAL
+                                        lote.isBlank() -> Alvo.LOTE
                                         codigoProduto.isBlank() -> Alvo.CODIGO
                                         else -> alvo
                                     }
@@ -916,6 +927,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                             val usadoEm = when (semRotulo(linha)) {
                                 fornecedor -> "Fornecedor"
                                 nome -> "Produto"
+                                lote -> "Lote"
                                 codigoProduto -> "Código"
                                 else -> null
                             }
@@ -990,7 +1002,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
             OutlinedTextField(
                 value = codigoProduto, onValueChange = { codigoProduto = it },
                 label = { Text("Código do produto na etiqueta (opcional)") }, singleLine = true,
-                supportingText = { Text("Com ele, da próxima vez a foto já reconhece o produto") },
+                supportingText = { Text("Código fixo do produto (não o lote). Com ele, a foto reconhece o produto") },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     .onFocusChanged { if (it.isFocused) alvo = Alvo.CODIGO },
             )
@@ -1004,6 +1016,15 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
 
         Spacer(Modifier.height(16.dp))
         Titulo("2. Quanto chegou")
+        OutlinedTextField(
+            value = lote, onValueChange = { lote = it.uppercase() },
+            label = { Text("Lote (opcional)") }, singleLine = true,
+            supportingText = { Text("O lote desta entrega. Aparece no pallet, na mistura e na etiqueta") },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                .onFocusChanged { if (it.isFocused) alvo = Alvo.LOTE },
+        )
+        Spacer(Modifier.height(8.dp))
         CampoPeso(peso, "Peso total") { peso = it; sacos = "" }
         Spacer(Modifier.height(8.dp))
         Text(
@@ -1084,10 +1105,10 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
             val mId = if (novo) vm.criarMaterial(nome, fornecedorSel ?: fornecedor, codigoProduto, categoria).id else selecionado
             if (mId != null && pesoNum != null) {
                 if (qtd > 1) {
-                    val ps = vm.criarPallets(mId, pesoNum, qtd)
+                    val ps = vm.criarPallets(mId, pesoNum, qtd, lote)
                     vm.ir(Tela.EtiquetasLote(ps.map { it.id }))
                 } else {
-                    val p = vm.criarPallet(mId, pesoNum)
+                    val p = vm.criarPallet(mId, pesoNum, lote = lote)
                     vm.ir(Tela.Etiqueta(p.id, nova = true))
                 }
             }
@@ -1198,6 +1219,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
     var recontar by remember { mutableStateOf(false) }
     var excluir by remember { mutableStateOf(false) }
     var desfazer by remember { mutableStateOf(false) }
+    var editarLote by remember { mutableStateOf(false) }
     var mistura by remember(p.id) { mutableStateOf(vm.ultimaMistura) }
 
     Pagina {
@@ -1212,6 +1234,12 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                         Text(m.nome, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Text(m.fornecedor, fontSize = 16.sp, color = Cores.Cinza)
                         Text("Código ${p.codigo}", fontSize = 13.sp, color = Cores.Cinza)
+                        Text(
+                            if (p.lote.isNotBlank()) "Lote ${p.lote}" else "Sem lote informado",
+                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                            color = if (p.lote.isNotBlank()) Color.Black else Cores.Cinza,
+                            modifier = Modifier.clickable { editarLote = true }.padding(top = 4.dp),
+                        )
                     }
                     StatusChip(p.status)
                 }
@@ -1389,6 +1417,23 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
         )
     }
 
+    if (editarLote) {
+        var novoLote by remember { mutableStateOf(p.lote) }
+        AlertDialog(
+            onDismissRequest = { editarLote = false },
+            title = { Text("Lote do pallet ${p.rotulo}") },
+            text = {
+                OutlinedTextField(
+                    value = novoLote, onValueChange = { novoLote = it.uppercase() },
+                    label = { Text("Lote") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                )
+            },
+            confirmButton = { TextButton(onClick = { vm.editarLote(p.id, novoLote); editarLote = false }) { Text("Salvar") } },
+            dismissButton = { TextButton(onClick = { editarLote = false }) { Text("Cancelar") } },
+        )
+    }
+
     if (desfazer) {
         val ult = vm.ultimaDesfazivel(p.id)
         AlertDialog(
@@ -1499,7 +1544,7 @@ private fun TelaHistorico(vm: EstoqueViewModel) {
             if (termo.isEmpty()) return@filter true
             val p = palletPorId[mv.palletId]
             val m = p?.let { materialPorId[it.materialId] }
-            listOfNotNull(mv.obs, m?.titulo, p?.codigo, p?.rotulo, mv.tipo.rotulo).any { it.contains(termo, ignoreCase = true) }
+            listOfNotNull(mv.obs, m?.titulo, p?.codigo, p?.rotulo, p?.lote, mv.tipo.rotulo).any { it.contains(termo, ignoreCase = true) }
         }
         .take(500)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -1517,7 +1562,7 @@ private fun TelaHistorico(vm: EstoqueViewModel) {
         items(movs) { mov ->
             val p = palletPorId[mov.palletId]
             val m = p?.let { materialPorId[it.materialId] }
-            ItemMovimento(mov, listOfNotNull(m?.titulo, p?.rotulo).joinToString(" ")) {
+            ItemMovimento(mov, listOfNotNull(m?.titulo, p?.rotulo, p?.lote?.takeIf { it.isNotBlank() }?.let { "· Lote $it" }).joinToString(" ")) {
                 if (p != null) vm.ir(Tela.DetalhePallet(p.id))
             }
         }
@@ -1616,6 +1661,7 @@ private fun TelaFeito(vm: EstoqueViewModel, palletId: Long, mensagem: String) {
                 Spacer(Modifier.height(8.dp))
                 Text(m.nome, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text("${m.fornecedor} · ${p.rotulo}", fontSize = 16.sp, color = Cores.Cinza)
+                if (p.lote.isNotBlank()) Text("Lote ${p.lote}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text(kg(if (p.status == Status.RETIRADO) p.pesoRetirado else p.pesoAtual), fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
         }
@@ -1714,6 +1760,7 @@ private fun TelaEtiquetasLote(vm: EstoqueViewModel, ids: List<Long>) {
                 Spacer(Modifier.height(6.dp))
                 Text("${itens.size} pallets × ${kg(itens.first().first.pesoEntrada)} = ${kg(itens.sumOf { it.first.pesoEntrada })}", fontWeight = FontWeight.SemiBold)
                 Text("Nº ${nums.min()} até Nº ${nums.max()}", color = Cores.Cinza)
+                itens.first().first.lote.takeIf { it.isNotBlank() }?.let { Text("Lote $it", fontWeight = FontWeight.SemiBold) }
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -1791,7 +1838,7 @@ private fun ResultadosBusca(vm: EstoqueViewModel, busca: String) {
         .sortedWith(compareBy({ it.nome.lowercase() }, { it.fornecedor.lowercase() }))
     // Pallets pelo código da etiqueta (ex.: VIT-PPP-002)
     val pallets = d.pallets
-        .filter { bate(it.codigo) }
+        .filter { bate(it.codigo) || (it.lote.isNotBlank() && bate(it.lote)) }
         .sortedByDescending { it.criadoEm }
         .take(30)
 
@@ -1831,7 +1878,7 @@ private fun ResultadosBusca(vm: EstoqueViewModel, busca: String) {
         }
     }
     if (pallets.isNotEmpty()) {
-        Titulo("Pallets pelo código da etiqueta")
+        Titulo("Pallets (código da etiqueta ou lote)")
         pallets.forEach { p ->
             val m = vm.material(p.materialId)
             Row(
@@ -1840,7 +1887,7 @@ private fun ResultadosBusca(vm: EstoqueViewModel, busca: String) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("${m?.titulo ?: ""} ${p.rotulo}", fontWeight = FontWeight.SemiBold)
-                    Text(p.codigo, color = Cores.Cinza, fontSize = 13.sp)
+                    Text(p.codigo + if (p.lote.isNotBlank()) " · Lote ${p.lote}" else "", color = Cores.Cinza, fontSize = 13.sp)
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Text(kg(p.pesoAtual), fontWeight = FontWeight.SemiBold)
@@ -1850,4 +1897,20 @@ private fun ResultadosBusca(vm: EstoqueViewModel, busca: String) {
             HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Cores.CinzaClaro)
         }
     }
+}
+
+
+/** Procura o lote no texto lido da etiqueta ("LOTE: ABC123", ou "LOTE" com o número na linha de baixo). */
+internal fun acharLote(linhas: List<String>): String? {
+    linhas.forEachIndexed { i, l ->
+        val n = normalizar(l)
+        if (n.startsWith("LOTE") || n.startsWith("LOT") && l.contains(':')) {
+            val v = semRotulo(l)
+            if (v != l.trim() && v.isNotBlank()) return v
+            val resto = l.trim().drop(4).trim().trimStart(':', '.', '-', ' ')
+            if (resto.length >= 3) return resto
+            linhas.getOrNull(i + 1)?.trim()?.takeIf { it.length >= 3 }?.let { return it }
+        }
+    }
+    return null
 }

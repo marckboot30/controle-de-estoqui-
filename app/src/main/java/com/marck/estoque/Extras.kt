@@ -263,7 +263,7 @@ internal fun TelaRelatorio(vm: EstoqueViewModel) {
                         us.forEach { u ->
                             val p = vm.pallet(u.palletId)
                             val m = matDe[u.materialId]
-                            Text("${m?.titulo ?: ""} ${p?.rotulo ?: ""}: ${kg(u.kg)}", color = Cores.Cinza, fontSize = 14.sp)
+                            Text("${m?.titulo ?: ""} ${p?.rotulo ?: ""}${p?.lote?.takeIf { it.isNotBlank() }?.let { " (lote $it)" } ?: ""}: ${kg(u.kg)}", color = Cores.Cinza, fontSize = 14.sp)
                         }
                     }
                 }
@@ -319,7 +319,7 @@ private fun enviarTexto(ctx: Context, texto: String) {
 private fun exportarCsv(ctx: Context, vm: EstoqueViewModel, desde: Long) {
     val d = vm.dados
     val matDe = d.materiais.associateBy { it.id }
-    val sb = StringBuilder("Data;Código;Nº;Produto;Fornecedor;Área;Movimento;Peso (kg);Saldo (kg);Observação\n")
+    val sb = StringBuilder("Data;Código;Nº;Lote;Produto;Fornecedor;Área;Movimento;Peso (kg);Saldo (kg);Observação\n")
     fun num(v: Double) = numeroCampo(v)
     fun limpo(t: String) = t.replace(";", ",").replace("\n", " ")
     d.movimentos.filter { it.data >= desde }.sortedBy { it.data }.forEach { mv ->
@@ -327,7 +327,7 @@ private fun exportarCsv(ctx: Context, vm: EstoqueViewModel, desde: Long) {
         val m = p?.let { matDe[it.materialId] }
         sb.append(
             listOf(
-                dataHora(mv.data), p?.codigo ?: "", p?.numero?.toString() ?: "",
+                dataHora(mv.data), p?.codigo ?: "", p?.numero?.toString() ?: "", p?.lote ?: "",
                 m?.nome ?: "", m?.fornecedor ?: "", m?.categoria?.rotulo ?: "",
                 mv.tipo.rotulo, num(mv.peso), num(mv.saldo), mv.obs,
             ).joinToString(";") { limpo(it) }
