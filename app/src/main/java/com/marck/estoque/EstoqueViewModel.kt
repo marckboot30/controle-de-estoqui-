@@ -47,6 +47,9 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     /** Códigos lidos na conferência em andamento. */
     var conferidos by mutableStateOf(setOf<String>())
 
+    /** Texto da busca na tela inicial (fica guardado ao voltar de um produto). */
+    var buscaEstoque by mutableStateOf("")
+
     // ---------- Voz ----------
     val fala = Fala.de(app)
     /** Ação entendida pela voz, esperando o "Confirma?". */

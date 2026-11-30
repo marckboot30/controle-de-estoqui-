@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Image
@@ -308,6 +310,25 @@ private fun TelaEstoque(vm: EstoqueViewModel) {
         Cabecalho("Estoque") {
             IconButton(onClick = { vm.ir(Tela.Mais) }) { Icon(Icons.Filled.Menu, "Mais opções") }
         }
+        OutlinedTextField(
+            value = vm.buscaEstoque,
+            onValueChange = { vm.buscaEstoque = it },
+            placeholder = { Text("Buscar produto, fornecedor ou código") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = {
+                if (vm.buscaEstoque.isNotEmpty()) {
+                    IconButton(onClick = { vm.buscaEstoque = "" }) { Icon(Icons.Filled.Close, "Limpar") }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        if (vm.buscaEstoque.isNotBlank()) {
+            ResultadosBusca(vm, vm.buscaEstoque)
+            return@Pagina
+        }
+        Spacer(Modifier.height(8.dp))
         val faltas = vm.abaixoDoMinimo()
         if (faltas.isNotEmpty()) {
             Card(
@@ -1749,5 +1770,84 @@ private fun EditarProduto(vm: EstoqueViewModel, m: Material) {
             },
             dismissButton = { TextButton(onClick = { abrir = false }) { Text("Cancelar") } },
         )
+    }
+}
+
+
+// =====================================================================
+// Busca na tela inicial
+// =====================================================================
+
+@Composable
+private fun ResultadosBusca(vm: EstoqueViewModel, busca: String) {
+    val termo = busca.trim()
+    val t = normalizar(termo)
+    val d = vm.dados
+    fun bate(texto: String) = texto.contains(termo, ignoreCase = true) || (t.isNotEmpty() && normalizar(texto).contains(t))
+
+    // Produtos (por nome, fornecedor, código do produto ou sigla)
+    val produtos = d.materiais
+        .filter { bate(it.nome) || bate(it.fornecedor) || bate(it.codigoProduto) || bate(it.sigla) || bate(it.titulo) }
+        .sortedWith(compareBy({ it.nome.lowercase() }, { it.fornecedor.lowercase() }))
+    // Pallets pelo código da etiqueta (ex.: VIT-PPP-002)
+    val pallets = d.pallets
+        .filter { bate(it.codigo) }
+        .sortedByDescending { it.criadoEm }
+        .take(30)
+
+    if (produtos.isEmpty() && pallets.isEmpty()) {
+        Text(
+            "Nada encontrado para \"$termo\".",
+            color = Cores.Cinza, modifier = Modifier.padding(16.dp),
+        )
+        return
+    }
+    if (produtos.isNotEmpty()) {
+        Titulo("Produtos")
+        produtos.forEach { m ->
+            val ps = d.pallets.filter { it.materialId == m.id }
+            val est = ps.filter { it.status == Status.ESTOQUE }
+            val mis = ps.filter { it.status == Status.RETIRADO }
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { vm.ir(Tela.ListaPallets(m.id)) },
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(m.nome, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text(
+                            m.fornecedor + " · " + m.categoria.rotulo +
+                                if (m.codigoProduto.isNotBlank()) " · Cód. ${m.codigoProduto}" else "",
+                            color = Cores.Cinza, fontSize = 14.sp,
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(kg(est.sumOf { it.pesoAtual }), fontWeight = FontWeight.Bold, color = Cores.Verde, fontSize = 17.sp)
+                        Text(plural(est.size), color = Cores.Cinza, fontSize = 13.sp)
+                        if (mis.isNotEmpty()) Text("+${mis.size} na mistura", color = Cores.Laranja, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+    if (pallets.isNotEmpty()) {
+        Titulo("Pallets pelo código da etiqueta")
+        pallets.forEach { p ->
+            val m = vm.material(p.materialId)
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.ir(Tela.DetalhePallet(p.id)) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("${m?.titulo ?: ""} ${p.rotulo}", fontWeight = FontWeight.SemiBold)
+                    Text(p.codigo, color = Cores.Cinza, fontSize = 13.sp)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(kg(p.pesoAtual), fontWeight = FontWeight.SemiBold)
+                    StatusChip(p.status)
+                }
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Cores.CinzaClaro)
+        }
     }
 }
