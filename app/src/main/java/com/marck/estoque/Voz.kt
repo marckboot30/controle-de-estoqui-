@@ -75,6 +75,31 @@ class Fala private constructor(ctx: Context) {
 
     private lateinit var tts: TextToSpeech
 
+    // ---- Volume: na fábrica tem barulho, então a voz sobe o volume de mídia enquanto fala ----
+    private val audio = ctx.applicationContext.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+    private var volumeAntes: Int? = null
+    @Volatile private var ultimaFala: String? = null
+
+    private fun aumentarVolume() {
+        try {
+            val st = android.media.AudioManager.STREAM_MUSIC
+            val max = audio.getStreamMaxVolume(st)
+            val alvo = (max * 0.9).toInt().coerceAtLeast(1)
+            val atual = audio.getStreamVolume(st)
+            if (atual < alvo) {
+                if (volumeAntes == null) volumeAntes = atual
+                audio.setStreamVolume(st, alvo, 0)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun restaurarVolume() {
+        try {
+            volumeAntes?.let { audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, it, 0) }
+        } catch (_: Exception) {}
+        volumeAntes = null
+    }
+
     init {
         tts = TextToSpeech(ctx.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
@@ -89,13 +114,16 @@ class Fala private constructor(ctx: Context) {
                 } catch (_: Exception) {}
                 tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) = terminou(utteranceId)
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId == ultimaFala) principal.postDelayed({ if (!tts.isSpeaking) restaurarVolume() }, 400)
+                        terminou(utteranceId)
+                    }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) = terminou(utteranceId)
                     override fun onError(utteranceId: String?, errorCode: Int) = terminou(utteranceId)
                 })
                 pronto = true
-                pendente?.let { (texto, id) -> tts.speak(texto, TextToSpeech.QUEUE_FLUSH, null, id) }
+                pendente?.let { (texto, id) -> ultimaFala = id; aumentarVolume(); tts.speak(texto, TextToSpeech.QUEUE_FLUSH, null, id) }
                 pendente = null
             } else {
                 falhou = true
@@ -124,6 +152,8 @@ class Fala private constructor(ctx: Context) {
             else -> {
                 // O que estava falando é cortado: libera quem esperava por ele
                 aoTerminar.keys.filter { it != id }.forEach { terminou(it) }
+                ultimaFala = id
+                aumentarVolume()
                 tts.speak(limpo, TextToSpeech.QUEUE_FLUSH, null, id)
             }
         }
@@ -131,6 +161,7 @@ class Fala private constructor(ctx: Context) {
 
     fun parar() {
         if (pronto) tts.stop()
+        restaurarVolume()
     }
 
     companion object {
