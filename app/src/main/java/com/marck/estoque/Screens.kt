@@ -82,6 +82,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -685,7 +686,7 @@ private fun BotaoRedondo(icone: ImageVector, rotulo: String, aoClicar: () -> Uni
 // Novo pallet
 // =====================================================================
 
-private enum class Alvo(val rotulo: String) { MATERIAL("Material"), FORNECEDOR("Fornecedor"), CODIGO("Código") }
+private enum class Alvo(val rotulo: String) { FORNECEDOR("Fornecedor"), MATERIAL("Produto"), CODIGO("Código") }
 
 @Composable
 private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
@@ -705,7 +706,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
     var kgSaco by remember { mutableStateOf("25") }
     var busca by remember { mutableStateOf("") }
     var linhas by remember { mutableStateOf<List<String>>(emptyList()) }
-    var alvo by remember { mutableStateOf(Alvo.MATERIAL) }
+    var alvo by remember { mutableStateOf(Alvo.FORNECEDOR) }
     var lendo by remember { mutableStateOf(false) }
     var categoria by remember { mutableStateOf(vm.filtroCategoria ?: Categoria.RECICLADO) }
     var filtroLista by remember { mutableStateOf(vm.filtroCategoria) }
@@ -746,7 +747,7 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                         fornecedorSel = achado
                         if (achado != null) fornecedor = achado
                     }
-                alvo = Alvo.MATERIAL
+                alvo = if (fornecedorSel != null) Alvo.MATERIAL else Alvo.FORNECEDOR
                 if (tudo.contains("PIGMENT") || tudo.contains("MASTERBATCH")) categoria = Categoria.PIGMENTO
                 else if (tudo.contains("VIRGEM")) categoria = Categoria.VIRGEM
             }
@@ -830,14 +831,14 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
             Titulo(if (fornecedorSel != null) "1. Produto novo" else "1. Produto e fornecedor novos")
             if (linhas.isNotEmpty()) {
                 Text(
-                    "Toque no texto lido da etiqueta para preencher:",
+                    "Escolha o campo e toque no texto da etiqueta:",
                     fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 Row(
                     Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Alvo.entries.forEach { a ->
+                    Alvo.entries.filter { it != Alvo.FORNECEDOR || fornecedorSel == null }.forEach { a ->
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = if (alvo == a) Cores.Verde else Cores.CinzaClaro,
@@ -852,6 +853,11 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                         }
                     }
                 }
+                Text(
+                    "Agora toque no ${alvo.rotulo.uppercase()}:",
+                    fontWeight = FontWeight.Bold, color = Cores.Verde, fontSize = 16.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -873,16 +879,27 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                                         Alvo.FORNECEDOR -> { fornecedor = linha; fornecedorSel = null }
                                         Alvo.CODIGO -> codigoProduto = linha
                                     }
-                                    // Passa para o próximo campo vazio
+                                    // Passa para o próximo campo vazio, na ordem fornecedor → produto → código
                                     alvo = when {
+                                        fornecedorSel == null && fornecedor.isBlank() -> Alvo.FORNECEDOR
                                         nome.isBlank() -> Alvo.MATERIAL
-                                        fornecedor.isBlank() -> Alvo.FORNECEDOR
                                         codigoProduto.isBlank() -> Alvo.CODIGO
                                         else -> alvo
                                     }
                                 },
                         ) {
-                            Text(linha, modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                            val usadoEm = when (linha) {
+                                fornecedor -> "Fornecedor"
+                                nome -> "Produto"
+                                codigoProduto -> "Código"
+                                else -> null
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(linha, modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp))
+                                if (usadoEm != null) {
+                                    Text("→ $usadoEm", color = Cores.Verde, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(end = 12.dp))
+                                }
+                            }
                         }
                     }
                 }
@@ -896,12 +913,6 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                 Categoria.entries.forEach { c -> Chip(c.rotulo, categoria == c) { categoria = c } }
             }
             Spacer(Modifier.height(4.dp))
-            OutlinedTextField(
-                value = nome, onValueChange = { nome = it },
-                label = { Text("Produto (ex.: PP preto, Pigmento laranja)") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            )
             if (fornecedorSel != null) {
                 Text(
                     "Fornecedor: $fornecedorSel",
@@ -914,7 +925,8 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                     value = fornecedor, onValueChange = { fornecedor = it },
                     label = { Text("Fornecedor (ex.: Vitaciclo, RG)") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .onFocusChanged { if (it.isFocused) alvo = Alvo.FORNECEDOR },
                 )
                 val sugestoes = materiais.map { it.fornecedor }.distinctBy { it.lowercase() }
                 if (sugestoes.isNotEmpty()) {
@@ -937,10 +949,25 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
                 }
             }
             OutlinedTextField(
+                value = nome, onValueChange = { nome = it },
+                label = { Text("Produto (ex.: PP preto, Pigmento laranja)") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    .onFocusChanged { if (it.isFocused) alvo = Alvo.MATERIAL },
+            )
+            Spacer(Modifier.height(8.dp))
+            if (fornecedorSel == null && nome.isNotBlank() && fornecedor.isNotBlank()) {
+                TextButton(
+                    onClick = { val t = nome; nome = fornecedor; fornecedor = t },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                ) { Text("⇅ Trocar: produto ↔ fornecedor") }
+            }
+            OutlinedTextField(
                 value = codigoProduto, onValueChange = { codigoProduto = it },
                 label = { Text("Código do produto na etiqueta (opcional)") }, singleLine = true,
                 supportingText = { Text("Com ele, da próxima vez a foto já reconhece o produto") },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                    .onFocusChanged { if (it.isFocused) alvo = Alvo.CODIGO },
             )
             if (materiais.isNotEmpty()) {
                 TextButton(
