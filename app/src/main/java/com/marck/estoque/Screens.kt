@@ -1220,6 +1220,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
     var excluir by remember { mutableStateOf(false) }
     var desfazer by remember { mutableStateOf(false) }
     var editarLote by remember { mutableStateOf(false) }
+    var saiuPig by remember(p.id, p.pesoAtual) { mutableStateOf("") }
     var mistura by remember(p.id) { mutableStateOf(vm.ultimaMistura) }
 
     Pagina {
@@ -1282,12 +1283,57 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
                 Spacer(Modifier.height(8.dp))
-                BotaoGrande("Remover para a mistura", Icons.Filled.Upload) {
-                    vm.retirar(p.id, mistura)
-                    vm.trocar(Tela.Feito(p.id, "Removido para a mistura"))
+                if (m.categoria == Categoria.PIGMENTO) {
+                    // Pigmento: sai em pouca quantidade e não volta — só dá baixa do que saiu
+                    Card(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Cores.LaranjaClaro),
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("Quanto saiu para a mistura?", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text("O pallet tem ${kg(p.pesoAtual)}. A baixa desconta só o que saiu.", fontSize = 15.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    CampoPeso(saiuPig, "Quantos kg saíram") { saiuPig = it }
+                    Spacer(Modifier.height(8.dp))
+                    CalculoSacos("Sacos que saíram") { saiuPig = it }
+                    val kgPig = lerNumero(saiuPig)
+                    val demais = kgPig != null && kgPig > p.pesoAtual + 0.001
+                    if (demais) {
+                        Text(
+                            "É mais do que tem no pallet (${kg(p.pesoAtual)}).",
+                            color = Cores.Vermelho, fontSize = 14.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    } else if (kgPig != null && kgPig > 0) {
+                        Text(
+                            "Fica no pallet: ${kg(p.pesoAtual - kgPig)}",
+                            fontWeight = FontWeight.SemiBold, color = Cores.Verde,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    BotaoGrande("Dar baixa", Icons.Filled.Upload, cor = Cores.Laranja, habilitado = kgPig != null && kgPig > 0 && !demais) {
+                        if (kgPig != null && vm.consumir(p.id, kgPig, mistura)) {
+                            val resta = vm.pallet(p.id)?.pesoAtual ?: 0.0
+                            vm.trocar(Tela.Feito(p.id, if (resta > 0) "Baixa de ${kg(kgPig)} — restam" else "Baixa de ${kg(kgPig)} — pallet acabou"))
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    BotaoSecundario("Recontagem (corrigir peso)", Icons.Filled.Edit) { recontar = true }
+                    TextButton(
+                        onClick = { vm.retirar(p.id, mistura); vm.trocar(Tela.Feito(p.id, "Removido para a mistura")) },
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    ) { Text("Mover o pallet inteiro para a mistura", color = Cores.Cinza) }
+                } else {
+                    BotaoGrande("Remover para a mistura", Icons.Filled.Upload) {
+                        vm.retirar(p.id, mistura)
+                        vm.trocar(Tela.Feito(p.id, "Removido para a mistura"))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    BotaoSecundario("Recontagem (corrigir peso)", Icons.Filled.Edit) { recontar = true }
                 }
-                Spacer(Modifier.height(8.dp))
-                BotaoSecundario("Recontagem (corrigir peso)", Icons.Filled.Edit) { recontar = true }
             }
 
             Status.RETIRADO -> {
@@ -1476,7 +1522,7 @@ internal fun Info(rotulo: String, valor: String, modifier: Modifier) {
 internal fun ItemMovimento(mov: Movimento, titulo: String?, aoClicar: (() -> Unit)? = null) {
     val cor = when (mov.tipo) {
         TipoMov.ENTRADA, TipoMov.IMPORTADO, TipoMov.RETORNO -> Cores.Verde
-        TipoMov.RETIRADA -> Cores.Laranja
+        TipoMov.RETIRADA, TipoMov.CONSUMO -> Cores.Laranja
         TipoMov.ACABOU -> Cores.Cinza
         TipoMov.AJUSTE -> Color(0xFF1565C0)
     }

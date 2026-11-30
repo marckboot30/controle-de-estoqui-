@@ -80,6 +80,7 @@ enum class TipoMov(val rotulo: String) {
     ACABOU("Usado tudo"),
     AJUSTE("Recontagem"),
     IMPORTADO("Cadastrado pela etiqueta"),
+    CONSUMO("Baixa p/ mistura"),
 }
 
 data class Movimento(

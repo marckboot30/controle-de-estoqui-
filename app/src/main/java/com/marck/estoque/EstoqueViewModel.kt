@@ -342,6 +342,23 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         aviso = "Removido p/ mistura: ${m?.titulo ?: ""} ${p.rotulo} (${kg(p.pesoAtual)})"
     }
 
+    /**
+     * Pigmento: sai só um pouco (7, 10, 25 kg) e não volta. Desconta do pallet, que fica no estoque
+     * com o saldo; quando chega a zero, o pallet é finalizado.
+     */
+    fun consumir(id: Long, kgSaiu: Double, mistura: String = ""): Boolean {
+        val p = pallet(id) ?: return false
+        if (p.status != Status.ESTOQUE || kgSaiu <= 0.0 || kgSaiu > p.pesoAtual + 0.001) return false
+        val mis = mistura.trim()
+        ultimaMistura = mis
+        val resta = (p.pesoAtual - kgSaiu).coerceAtLeast(0.0)
+        val novo = if (resta < 0.001) p.copy(pesoAtual = 0.0, status = Status.ACABOU) else p.copy(pesoAtual = resta)
+        registrar(p, novo, TipoMov.CONSUMO, kgSaiu, if (mis.isNotEmpty()) "Mistura: $mis" else "")
+        val m = material(p.materialId)
+        aviso = "Baixa de ${kg(kgSaiu)} de ${m?.nome ?: ""}: restam ${kg(novo.pesoAtual)}"
+        return true
+    }
+
     /** O pallet voltou da mistura: registra quanto sobrou. */
     fun retornar(id: Long, sobra: Double) {
         val p = pallet(id) ?: return
@@ -373,7 +390,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Última ação do pallet que pode ser desfeita (retirada, volta ou "usou tudo"). */
     fun ultimaDesfazivel(palletId: Long): Movimento? =
-        movimentosDe(palletId).firstOrNull()?.takeIf { it.tipo in setOf(TipoMov.RETIRADA, TipoMov.RETORNO, TipoMov.ACABOU) }
+        movimentosDe(palletId).firstOrNull()?.takeIf { it.tipo in setOf(TipoMov.RETIRADA, TipoMov.RETORNO, TipoMov.ACABOU, TipoMov.CONSUMO) }
 
     /** Desfaz a última ação do pallet (foi engano). */
     fun desfazer(palletId: Long) {
@@ -383,6 +400,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         val volta = when (mov.tipo) {
             TipoMov.RETIRADA -> p.copy(status = Status.ESTOQUE, pesoAtual = mov.peso, pesoRetirado = 0.0)
             TipoMov.RETORNO -> p.copy(status = Status.RETIRADO, pesoAtual = p.pesoRetirado)
+            TipoMov.CONSUMO -> p.copy(status = Status.ESTOQUE, pesoAtual = p.pesoAtual + mov.peso)
             TipoMov.ACABOU ->
                 if (anterior?.tipo == TipoMov.RETIRADA) p.copy(status = Status.RETIRADO, pesoAtual = p.pesoRetirado)
                 else p.copy(status = Status.ESTOQUE, pesoAtual = anterior?.saldo ?: mov.peso)
@@ -437,6 +455,10 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
                     TipoMov.RETIRADA -> { saiu = mv.peso; mistura = mv.obs.removePrefix("Mistura: ").takeIf { mv.obs.startsWith("Mistura: ") } ?: "" }
                     TipoMov.RETORNO -> { lista += Uso(pid, p.materialId, (saiu - mv.peso).coerceAtLeast(0.0), mv.data, mistura); saiu = 0.0 }
                     TipoMov.ACABOU -> { lista += Uso(pid, p.materialId, mv.peso, mv.data, mistura); saiu = 0.0 }
+                    TipoMov.CONSUMO -> lista += Uso(
+                        pid, p.materialId, mv.peso, mv.data,
+                        if (mv.obs.startsWith("Mistura: ")) mv.obs.removePrefix("Mistura: ") else "",
+                    )
                     else -> {}
                 }
             }
