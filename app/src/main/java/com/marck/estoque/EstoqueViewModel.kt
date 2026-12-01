@@ -196,6 +196,12 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
                 if (!semTela) mostrarFeito(a.palletId, "Voltou pro estoque")
                 "Pronto. " + (aviso ?: "Voltou pro estoque.")
             }
+            is Acao.Consumir -> {
+                consumir(a.palletId, a.kg, a.mistura)
+                val resta = pallet(a.palletId)?.pesoAtual ?: 0.0
+                if (!semTela) mostrarFeito(a.palletId, if (resta > 0) "Baixa de ${kg(a.kg)} — restam" else "Baixa de ${kg(a.kg)} — pallet acabou")
+                "Pronto. " + (aviso ?: "Baixa feita.")
+            }
             is Acao.Acabou -> {
                 acabou(a.palletId)
                 if (!semTela) mostrarFeito(a.palletId, "Pallet finalizado (usou tudo)")

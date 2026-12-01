@@ -428,10 +428,7 @@ private fun TelaListaStatus(vm: EstoqueViewModel, status: Status) {
             )
         }
         if (grupos.isNotEmpty()) {
-            val todasChaves = grupos.flatMap { ps ->
-                val n = matDe[ps.first().materialId]?.nome?.trim()?.lowercase() ?: ""
-                listOf("p:$n") + ps.map { "f:$n|" + (matDe[it.materialId]?.fornecedor?.trim()?.lowercase() ?: "") }
-            }.toSet()
+            val todasChaves = grupos.map { ps -> "p:" + (matDe[ps.first().materialId]?.nome?.trim()?.lowercase() ?: "") }.toSet()
             val tudoAberto = todasChaves.all { it in vm.expandidos }
             TextButton(
                 onClick = { vm.expandidos = if (tudoAberto) emptySet() else vm.expandidos + todasChaves },
@@ -467,8 +464,9 @@ private fun TelaListaStatus(vm: EstoqueViewModel, status: Status) {
                             .toList()
                             .sortedBy { it.first.lowercase() }
                             .forEach { (forn, pf) ->
-                                val chaveF = "f:" + nome.trim().lowercase() + "|" + forn.lowercase()
-                                val abertoF = chaveF in vm.expandidos
+                                // Fornecedor já vem aberto; tocar fecha (fica guardado como "fc:")
+                                val chaveF = "fc:" + nome.trim().lowercase() + "|" + forn.lowercase()
+                                val abertoF = chaveF !in vm.expandidos
                                 HorizontalDivider(color = Cores.CinzaClaro)
                                 // Fornecedor: toque para ver os pallets
                                 Row(
@@ -501,6 +499,7 @@ private fun TelaListaStatus(vm: EstoqueViewModel, status: Status) {
                                         ) {
                                             Column(Modifier.weight(1f)) {
                                                 Text(p.rotulo, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                                Text("Código ${p.codigo}", fontSize = 13.sp, color = Cores.Cinza)
                                                 if (p.lote.isNotBlank()) Text("Lote ${p.lote}", fontSize = 14.sp)
                                                 Text(
                                                     if (saiu != null) "Saiu em ${dataHora(saiu)}" else "Entrada ${dataCurta(p.criadoEm)}",

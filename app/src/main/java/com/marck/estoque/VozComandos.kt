@@ -24,6 +24,8 @@ sealed interface Acao {
     data class Entrada(val materialId: Long, val peso: Double, override val descricao: String) : Acao
     data class Retirar(val palletId: Long, val mistura: String, override val descricao: String) : Acao
     data class Retornar(val palletId: Long, val sobra: Double, override val descricao: String) : Acao
+    /** Pigmento: baixa só dos quilos que saíram (o pallet continua no estoque). */
+    data class Consumir(val palletId: Long, val kg: Double, val mistura: String, override val descricao: String) : Acao
     data class Acabou(val palletId: Long, override val descricao: String) : Acao
     data class Ajustar(val palletId: Long, val peso: Double, override val descricao: String) : Acao
     data class Desfazer(val palletId: Long, override val descricao: String) : Acao
@@ -144,6 +146,20 @@ object Interprete {
             it.materialId == p.materialId && it.status == Status.ESTOQUE && it.id != p.id && it.criadoEm < p.criadoEm
         }.minByOrNull { it.criadoEm }
         val aviso = if (antigo != null) ". Atenção: o ${antigo.rotulo.lowercase()} é mais antigo" else ""
+        // Pigmento sai aos poucos e não volta: pergunta quantos quilos saíram
+        val mat = c.d.materiais.firstOrNull { it.id == p.materialId }
+        if (mat?.categoria == Categoria.PIGMENTO) {
+            val temPeso = c.numeros().any { it.unidade != null } || R_SAIU.containsMatchIn(c.t)
+            val peso = if (temPeso) c.pesoFalado(depoisDe = R_SAIU) else null
+            if (peso == null || peso.valor <= 0.0) {
+                return pergunta("Quantos quilos saíram do ${nome(c, p)}? Ele tem ${kg(p.pesoAtual)}.", c.t + " saiu")
+            }
+            if (peso.valor > p.pesoAtual + 0.001) return duvida("O ${nome(c, p)} só tem ${kg(p.pesoAtual)}.")
+            return ok(Acao.Consumir(
+                p.id, peso.valor, mistura,
+                "Dar baixa de ${kg(peso.valor)} do ${nome(c, p)}$txtMistura. Fica ${kg(p.pesoAtual - peso.valor)}",
+            ))
+        }
         return ok(Acao.Retirar(p.id, mistura, "Tirar pra mistura o ${nome(c, p)}, ${kg(p.pesoAtual)}$txtMistura$aviso"))
     }
 
@@ -417,7 +433,7 @@ object Interprete {
 
         private data class Num(val valor: Double, val unidade: String?, val inicio: Int)
 
-        private fun numeros(): List<Num> = R_NUMERO.findAll(t)
+        fun numeros(): List<Num> = R_NUMERO.findAll(t)
             .filter { m -> trechosIgnorados.none { it.first <= m.range.first && m.range.first <= it.last } }
             .mapNotNull { m -> paraNumero(m.groupValues[1])?.let { Num(it, m.groupValues[2].ifBlank { null }, m.range.first) } }
             .toList()
@@ -602,6 +618,7 @@ object Interprete {
     private val R_DESFAZER = Regex("""\b(desfaz\w*|desfac\w*|foi engano|cancela\w* (a |o )?ultim\w*)\b""")
     private val R_ACABOU = Regex("""\b(acabou|acabaram|usou tudo|usei tudo|usamos tudo|usaram tudo|foi tudo|nao sobrou|sobrou nada|zerou|terminou|finaliza\w*)\b""")
     private val R_PERGUNTA = Regex("""^(quanto|quantos|quantas|qual|quais|o que|que|tem|temos|como|cade|onde|me fala|me diz|fala|e (o|a|do|da|de))\b""")
+    private val R_SAIU = Regex("""\b(saiu|sairam|saíram|consumi|consumiu|usei|usou|gastei|gastou)\b""")
     private val R_RETORNO = Regex("""\b(sobrou|sobraram|sobra|voltou|voltaram|volta|voltando|retorn\w*|restou|restaram|ficou|ficaram)\b""")
     private val R_AJUSTE = Regex("""\b(recontagem|recont\w*|corrig\w*|corrij\w*|peso certo|ajust\w*)\b""")
     private val R_ENTRADA = Regex("""\b(entrada|entrou|entraram|cheg\w*|cadastr\w*|novo pallet|receb\w*|adicion\w*|lanc\w*)\b""")
