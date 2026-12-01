@@ -149,7 +149,7 @@ object Interprete {
         // Pigmento sai aos poucos e não volta: pergunta quantos quilos saíram
         val mat = c.d.materiais.firstOrNull { it.id == p.materialId }
         if (mat?.categoria == Categoria.PIGMENTO) {
-            val temPeso = c.numeros().any { it.unidade != null } || R_SAIU.containsMatchIn(c.t)
+            val temPeso = c.temPesoComUnidade() || R_SAIU.containsMatchIn(c.t)
             val peso = if (temPeso) c.pesoFalado(depoisDe = R_SAIU) else null
             if (peso == null || peso.valor <= 0.0) {
                 return pergunta("Quantos quilos saíram do ${nome(c, p)}? Ele tem ${kg(p.pesoAtual)}.", c.t + " saiu")
@@ -433,7 +433,9 @@ object Interprete {
 
         private data class Num(val valor: Double, val unidade: String?, val inicio: Int)
 
-        fun numeros(): List<Num> = R_NUMERO.findAll(t)
+        fun temPesoComUnidade(): Boolean = numeros().any { it.unidade != null }
+
+        private fun numeros(): List<Num> = R_NUMERO.findAll(t)
             .filter { m -> trechosIgnorados.none { it.first <= m.range.first && m.range.first <= it.last } }
             .mapNotNull { m -> paraNumero(m.groupValues[1])?.let { Num(it, m.groupValues[2].ifBlank { null }, m.range.first) } }
             .toList()
