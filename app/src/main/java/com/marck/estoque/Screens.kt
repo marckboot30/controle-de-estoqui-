@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
@@ -425,40 +427,91 @@ private fun TelaListaStatus(vm: EstoqueViewModel, status: Status) {
                 color = Cores.Cinza, modifier = Modifier.padding(16.dp),
             )
         }
+        if (grupos.isNotEmpty()) {
+            val todasChaves = grupos.flatMap { ps ->
+                val n = matDe[ps.first().materialId]?.nome?.trim()?.lowercase() ?: ""
+                listOf("p:$n") + ps.map { "f:$n|" + (matDe[it.materialId]?.fornecedor?.trim()?.lowercase() ?: "") }
+            }.toSet()
+            val tudoAberto = todasChaves.all { it in vm.expandidos }
+            TextButton(
+                onClick = { vm.expandidos = if (tudoAberto) emptySet() else vm.expandidos + todasChaves },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) { Text(if (tudoAberto) "Fechar tudo" else "Abrir tudo") }
+        }
         grupos.forEach { ps ->
             val nome = matDe[ps.first().materialId]?.nome ?: ""
+            val chaveP = "p:" + nome.trim().lowercase()
+            val abertoP = chaveP in vm.expandidos
             Card(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
             ) {
-                Column(Modifier.padding(vertical = 12.dp)) {
-                    Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(nome, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                        Text(kg(ps.sumOf { it.pesoAtual }), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = cor)
-                    }
-                    ps.sortedWith(compareBy<Pallet>({ matDe[it.materialId]?.fornecedor?.lowercase() ?: "" }, { it.numero })).forEach { p ->
-                        val m = matDe[p.materialId]
-                        val saiu = if (status == Status.RETIRADO) {
-                            vm.movimentosDe(p.id).firstOrNull { it.tipo == TipoMov.RETIRADA }?.data
-                        } else null
-                        HorizontalDivider(Modifier.padding(top = 10.dp), color = Cores.CinzaClaro)
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { vm.ir(Tela.DetalhePallet(p.id)) }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("${m?.fornecedor ?: ""} · ${p.rotulo}", fontSize = 16.sp)
-                                if (p.lote.isNotBlank()) Text("Lote ${p.lote}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    if (saiu != null) "Saiu em ${dataHora(saiu)}" else "Entrada ${dataCurta(p.criadoEm)}",
-                                    color = Cores.Cinza, fontSize = 13.sp,
-                                )
-                            }
-                            Text(kg(p.pesoAtual), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    // Produto: toque para abrir/fechar
+                    Row(
+                        Modifier.fillMaxWidth().clickable { vm.alternar(chaveP) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(nome, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text(plural(ps.size), color = Cores.Cinza, fontSize = 13.sp)
                         }
+                        Text(kg(ps.sumOf { it.pesoAtual }), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = cor)
+                        Icon(
+                            if (abertoP) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (abertoP) "Fechar" else "Abrir",
+                            tint = Cores.Cinza, modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                    if (abertoP) {
+                        ps.groupBy { matDe[it.materialId]?.fornecedor?.trim() ?: "" }
+                            .toList()
+                            .sortedBy { it.first.lowercase() }
+                            .forEach { (forn, pf) ->
+                                val chaveF = "f:" + nome.trim().lowercase() + "|" + forn.lowercase()
+                                val abertoF = chaveF in vm.expandidos
+                                HorizontalDivider(color = Cores.CinzaClaro)
+                                // Fornecedor: toque para ver os pallets
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { vm.alternar(chaveF) }
+                                        .padding(start = 24.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(forn, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(plural(pf.size), color = Cores.Cinza, fontSize = 13.sp)
+                                    }
+                                    Text(kg(pf.sumOf { it.pesoAtual }), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                    Icon(
+                                        if (abertoF) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null,
+                                        tint = Cores.Cinza, modifier = Modifier.padding(start = 6.dp),
+                                    )
+                                }
+                                if (abertoF) {
+                                    pf.sortedBy { it.numero }.forEach { p ->
+                                        val saiu = if (status == Status.RETIRADO) {
+                                            vm.movimentosDe(p.id).firstOrNull { it.tipo == TipoMov.RETIRADA }?.data
+                                        } else null
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clickable { vm.ir(Tela.DetalhePallet(p.id)) }
+                                                .background(Color(0xFFFAFAFA))
+                                                .padding(start = 40.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(p.rotulo, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                                if (p.lote.isNotBlank()) Text("Lote ${p.lote}", fontSize = 14.sp)
+                                                Text(
+                                                    if (saiu != null) "Saiu em ${dataHora(saiu)}" else "Entrada ${dataCurta(p.criadoEm)}",
+                                                    color = Cores.Cinza, fontSize = 13.sp,
+                                                )
+                                            }
+                                            Text(kg(p.pesoAtual), fontSize = 15.sp)
+                                        }
+                                    }
+                                }
+                            }
                     }
                 }
             }

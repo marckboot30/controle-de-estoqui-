@@ -50,6 +50,10 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     /** Texto da busca na tela inicial (fica guardado ao voltar de um produto). */
     var buscaEstoque by mutableStateOf("")
 
+    /** Produtos/fornecedores abertos na lista "No estoque" / "Removido p/ mistura". */
+    var expandidos by mutableStateOf(setOf<String>())
+    fun alternar(chave: String) { expandidos = if (chave in expandidos) expandidos - chave else expandidos + chave }
+
     // ---------- Voz ----------
     val fala = Fala.de(app)
     /** Ação entendida pela voz, esperando o "Confirma?". */
@@ -282,6 +286,23 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
     /** Corrige nome, fornecedor ou código de um produto (as etiquetas já impressas continuam valendo). */
     fun editarMaterial(id: Long, nome: String, fornecedor: String, codigoProduto: String) {
         if (nome.isBlank() || fornecedor.isBlank()) return
+        // Se já existe outro produto com o mesmo nome e fornecedor, junta os dois
+        val igual = dados.materiais.firstOrNull {
+            it.id != id && it.nome.trim().equals(nome.trim(), true) && it.fornecedor.trim().equals(fornecedor.trim(), true)
+        }
+        if (igual != null) {
+            var n = dados.pallets.filter { it.materialId == igual.id }.maxOfOrNull { it.numero } ?: 0
+            val movidos = dados.pallets.filter { it.materialId == id }.sortedBy { it.criadoEm }
+                .associate { it.id to it.copy(materialId = igual.id, numero = ++n) }
+            val cod = codigoProduto.trim().ifBlank { igual.codigoProduto }
+            salvar(dados.copy(
+                materiais = dados.materiais.filter { it.id != id }.map { if (it.id == igual.id) it.copy(codigoProduto = cod) else it },
+                pallets = dados.pallets.map { movidos[it.id] ?: it },
+            ))
+            aviso = "Juntado com ${igual.titulo}: ${movidos.size} pallets (renumerados)"
+            if (tela is Tela.ListaPallets) trocar(Tela.ListaPallets(igual.id))
+            return
+        }
         salvar(dados.copy(materiais = dados.materiais.map {
             if (it.id == id) {
                 // Sigla nova só para os próximos pallets (os já etiquetados mantêm o código)
