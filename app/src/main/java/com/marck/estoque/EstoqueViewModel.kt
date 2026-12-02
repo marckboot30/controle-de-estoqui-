@@ -21,6 +21,7 @@ sealed interface Tela {
     data class ListaStatus(val status: Status) : Tela
     data class Feito(val palletId: Long, val mensagem: String) : Tela
     data object Mais : Tela
+    data object SaidasPigmento : Tela
     data class EtiquetasLote(val palletIds: List<Long>) : Tela
     data object Relatorio : Tela
     data object Conferencia : Tela

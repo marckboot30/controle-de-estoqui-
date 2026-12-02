@@ -153,6 +153,7 @@ fun App(vm: EstoqueViewModel) {
                 is Tela.Feito -> TelaFeito(vm, t.palletId, t.mensagem)
                 is Tela.EtiquetasLote -> TelaEtiquetasLote(vm, t.palletIds)
                 Tela.Mais -> TelaMais(vm)
+                Tela.SaidasPigmento -> TelaSaidasPigmento(vm)
                 Tela.Relatorio -> TelaRelatorio(vm)
                 Tela.Conferencia -> TelaConferencia(vm)
                 Tela.AjudaVoz -> TelaAjudaVoz(vm)
@@ -352,8 +353,21 @@ private fun TelaEstoque(vm: EstoqueViewModel) {
             CardResumo("No estoque", kg(noEstoque.sumOf { it.pesoAtual }), plural(noEstoque.size), Cores.Verde, Modifier.weight(1f)) {
                 vm.ir(Tela.ListaStatus(Status.ESTOQUE))
             }
-            CardResumo("Removido p/ mistura", kg(naMistura.sumOf { it.pesoAtual }), plural(naMistura.size), Cores.Laranja, Modifier.weight(1f)) {
-                vm.ir(Tela.ListaStatus(Status.RETIRADO))
+            if (vm.filtroCategoria == Categoria.PIGMENTO) {
+                // Pigmento não sai em pallet: o quadro mostra as baixas de hoje
+                val hoje = inicioDoDia()
+                val pigIds = vm.dados.materiais.filter { it.categoria == Categoria.PIGMENTO }.map { it.id }.toSet()
+                val palPig = vm.dados.pallets.filter { it.materialId in pigIds }.map { it.id }.toSet()
+                val baixasHoje = vm.dados.movimentos.filter { it.tipo == TipoMov.CONSUMO && it.palletId in palPig && it.data >= hoje }
+                CardResumo(
+                    "Saídas de pigmento", kg(baixasHoje.sumOf { it.peso }),
+                    "hoje · ${baixasHoje.size} saída" + if (baixasHoje.size == 1) "" else "s",
+                    Cores.Laranja, Modifier.weight(1f),
+                ) { vm.ir(Tela.SaidasPigmento) }
+            } else {
+                CardResumo("Removido p/ mistura", kg(naMistura.sumOf { it.pesoAtual }), plural(naMistura.size), Cores.Laranja, Modifier.weight(1f)) {
+                    vm.ir(Tela.ListaStatus(Status.RETIRADO))
+                }
             }
         }
         Text(
@@ -2031,4 +2045,104 @@ internal fun acharLote(linhas: List<String>): String? {
         }
     }
     return null
+}
+
+
+internal fun inicioDoDia(ms: Long = System.currentTimeMillis()): Long {
+    val c = java.util.Calendar.getInstance()
+    c.timeInMillis = ms
+    c.set(java.util.Calendar.HOUR_OF_DAY, 0); c.set(java.util.Calendar.MINUTE, 0)
+    c.set(java.util.Calendar.SECOND, 0); c.set(java.util.Calendar.MILLISECOND, 0)
+    return c.timeInMillis
+}
+
+// =====================================================================
+// Saídas de pigmento (todas as baixas, em ordem de horário)
+// =====================================================================
+
+private enum class PeriodoPig(val rotulo: String, val dias: Int?) { HOJE("Hoje", 0), SEMANA("7 dias", 6), MES("30 dias", 29), TUDO("Tudo", null) }
+
+@Composable
+private fun TelaSaidasPigmento(vm: EstoqueViewModel) {
+    var periodo by remember { mutableStateOf(PeriodoPig.HOJE) }
+    var busca by remember { mutableStateOf("") }
+    val d = vm.dados
+    val matDe = d.materiais.associateBy { it.id }
+    val palDe = d.pallets.associateBy { it.id }
+    val desde = periodo.dias?.let { inicioDoDia() - it * 24L * 60 * 60 * 1000 } ?: 0L
+    val termo = busca.trim()
+    val saidas = d.movimentos
+        .filter { mv ->
+            if (mv.tipo != TipoMov.CONSUMO || mv.data < desde) return@filter false
+            val p = palDe[mv.palletId] ?: return@filter false
+            val m = matDe[p.materialId] ?: return@filter false
+            m.categoria == Categoria.PIGMENTO && (termo.isEmpty() ||
+                listOf(m.nome, m.fornecedor, m.codigoProduto, p.codigo, p.lote, mv.obs).any { it.contains(termo, ignoreCase = true) })
+        }
+        .sortedByDescending { it.data }
+    val diaFmt = SimpleDateFormat("EEEE, dd/MM/yyyy", Locale("pt", "BR"))
+    val horaFmt = SimpleDateFormat("HH:mm", Locale("pt", "BR"))
+
+    Pagina {
+        Cabecalho("Saídas de pigmento", voltar = { vm.voltar() })
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PeriodoPig.entries.forEach { p -> Chip(p.rotulo, periodo == p) { periodo = p } }
+        }
+        OutlinedTextField(
+            value = busca, onValueChange = { busca = it },
+            placeholder = { Text("Filtrar por pigmento, código, lote ou mistura") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            singleLine = true, shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        Text(
+            "Total: ${kg(saidas.sumOf { it.peso })} · ${saidas.size} saída" + if (saidas.size == 1) "" else "s",
+            fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Cores.Laranja,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        if (saidas.isEmpty()) {
+            Text("Nenhuma saída de pigmento nesse período.", color = Cores.Cinza, modifier = Modifier.padding(16.dp))
+        }
+        saidas.groupBy { inicioDoDia(it.data) }.forEach { (dia, lista) ->
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(diaFmt.format(Date(dia)).replaceFirstChar { it.uppercase() }, fontWeight = FontWeight.Bold, color = Cores.Cinza, modifier = Modifier.weight(1f))
+                Text(kg(lista.sumOf { it.peso }), fontWeight = FontWeight.Bold, color = Cores.Cinza)
+            }
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+            ) {
+                lista.forEachIndexed { i, mv ->
+                    val p = palDe[mv.palletId]
+                    val m = p?.let { matDe[it.materialId] }
+                    if (i > 0) HorizontalDivider(color = Cores.CinzaClaro)
+                    Row(
+                        Modifier.fillMaxWidth().clickable { if (p != null) vm.ir(Tela.DetalhePallet(p.id)) }.padding(14.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(horaFmt.format(Date(mv.data)), fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.width(56.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(m?.nome ?: "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            val linha2 = listOfNotNull(
+                                m?.codigoProduto?.takeIf { it.isNotBlank() }?.let { "Cód. $it" },
+                                m?.fornecedor,
+                                p?.rotulo,
+                                p?.lote?.takeIf { it.isNotBlank() }?.let { "Lote $it" },
+                            ).joinToString(" · ")
+                            Text(linha2, color = Cores.Cinza, fontSize = 13.sp)
+                            if (mv.obs.isNotBlank()) Text(mv.obs, fontSize = 14.sp, color = Cores.Verde)
+                            Text("Ficou no pallet: ${kg(mv.saldo)}", color = Cores.Cinza, fontSize = 13.sp)
+                        }
+                        Text("−" + kg(mv.peso), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Cores.Laranja)
+                    }
+                }
+            }
+        }
+    }
 }
