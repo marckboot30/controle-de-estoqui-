@@ -12,8 +12,8 @@ android {
         applicationId = "com.marck.estoque"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "3.3"
+        versionCode = 26
+        versionName = "3.4"
         // Só celulares (ARM): deixa o APK menor
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }

@@ -451,6 +451,10 @@ private fun TelaListaStatus(vm: EstoqueViewModel, status: Status) {
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(nome, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            val codigos = ps.mapNotNull { matDe[it.materialId]?.codigoProduto?.trim()?.takeIf { c -> c.isNotEmpty() } }.distinct()
+                            if (codigos.isNotEmpty()) {
+                                Text("Cód. " + codigos.joinToString(", "), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Cores.Verde)
+                            }
                             Text(plural(ps.size), color = Cores.Cinza, fontSize = 13.sp)
                         }
                         Text(kg(ps.sumOf { it.pesoAtual }), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = cor)
@@ -476,7 +480,11 @@ private fun TelaListaStatus(vm: EstoqueViewModel, status: Status) {
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text(forn, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                        Text(plural(pf.size), color = Cores.Cinza, fontSize = 13.sp)
+                                        val codF = matDe[pf.first().materialId]?.codigoProduto?.trim().orEmpty()
+                                        Text(
+                                            plural(pf.size) + if (codF.isNotEmpty()) " · Cód. $codF" else "",
+                                            color = Cores.Cinza, fontSize = 13.sp,
+                                        )
                                     }
                                     Text(kg(pf.sumOf { it.pesoAtual }), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                                     Icon(
@@ -596,6 +604,15 @@ private fun TelaListaPallets(vm: EstoqueViewModel, materialId: Long) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item { Cabecalho(m?.titulo ?: "Pallets", voltar = { vm.voltar() }) }
+        if (m != null && m.codigoProduto.isNotBlank()) {
+            item {
+                Text(
+                    "Cód. do produto ${m.codigoProduto}",
+                    fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Cores.Verde,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
         if (m != null) {
             item {
                 Row(
@@ -1286,6 +1303,9 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                     Column(Modifier.weight(1f)) {
                         Text(m.nome, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Text(m.fornecedor, fontSize = 16.sp, color = Cores.Cinza)
+                        if (m.codigoProduto.isNotBlank()) {
+                            Text("Cód. do produto ${m.codigoProduto}", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Cores.Verde)
+                        }
                         Text("Código ${p.codigo}", fontSize = 13.sp, color = Cores.Cinza)
                         Text(
                             if (p.lote.isNotBlank()) "Lote ${p.lote}" else "Sem lote informado",
