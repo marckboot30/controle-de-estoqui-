@@ -94,6 +94,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -452,87 +454,77 @@ private fun TelaListaStatus(vm: EstoqueViewModel, status: Status) {
         grupos.forEach { ps ->
             val nome = matDe[ps.first().materialId]?.nome ?: ""
             val chaveP = "p:" + nome.trim().lowercase()
-            val abertoP = chaveP in vm.expandidos
+            val unico = ps.size == 1
+            val abertoP = !unico && chaveP in vm.expandidos
+            val fornecedores = ps.mapNotNull { matDe[it.materialId]?.fornecedor?.trim() }.distinct()
+            val codigos = ps.mapNotNull { matDe[it.materialId]?.codigoProduto?.trim()?.takeIf { c -> c.isNotEmpty() } }.distinct()
             Card(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
             ) {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    // Produto: toque para abrir/fechar
-                    Row(
-                        Modifier.fillMaxWidth().clickable { vm.alternar(chaveP) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(nome, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                            val codigos = ps.mapNotNull { matDe[it.materialId]?.codigoProduto?.trim()?.takeIf { c -> c.isNotEmpty() } }.distinct()
-                            if (codigos.isNotEmpty()) {
-                                Text("Cód. " + codigos.joinToString(", "), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Cores.Verde)
-                            }
-                            Text(plural(ps.size), color = Cores.Cinza, fontSize = 13.sp)
+                // Produto: com 1 pallet abre direto o pallet; com vários, mostra a lista
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { if (unico) vm.ir(Tela.DetalhePallet(ps.first().id)) else vm.alternar(chaveP) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(nome, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        if (codigos.isNotEmpty()) {
+                            Text("Cód. " + codigos.joinToString(", "), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Cores.Verde)
                         }
-                        Text(kg(ps.sumOf { it.pesoAtual }), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = cor)
-                        Icon(
-                            if (abertoP) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (abertoP) "Fechar" else "Abrir",
-                            tint = Cores.Cinza, modifier = Modifier.padding(start = 6.dp),
-                        )
-                    }
-                    if (abertoP) {
-                        ps.groupBy { matDe[it.materialId]?.fornecedor?.trim() ?: "" }
-                            .toList()
-                            .sortedBy { it.first.lowercase() }
-                            .forEach { (forn, pf) ->
-                                // Fornecedor já vem aberto; tocar fecha (fica guardado como "fc:")
-                                val chaveF = "fc:" + nome.trim().lowercase() + "|" + forn.lowercase()
-                                val abertoF = chaveF !in vm.expandidos
-                                HorizontalDivider(color = Cores.CinzaClaro)
-                                // Fornecedor: toque para ver os pallets
-                                Row(
-                                    Modifier.fillMaxWidth().clickable { vm.alternar(chaveF) }
-                                        .padding(start = 24.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(forn, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                                        val codF = matDe[pf.first().materialId]?.codigoProduto?.trim().orEmpty()
-                                        Text(
-                                            plural(pf.size) + if (codF.isNotEmpty()) " · Cód. $codF" else "",
-                                            color = Cores.Cinza, fontSize = 13.sp,
-                                        )
-                                    }
-                                    Text(kg(pf.sumOf { it.pesoAtual }), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                                    Icon(
-                                        if (abertoF) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null,
-                                        tint = Cores.Cinza, modifier = Modifier.padding(start = 6.dp),
-                                    )
-                                }
-                                if (abertoF) {
-                                    pf.sortedBy { it.numero }.forEach { p ->
-                                        val saiu = if (status == Status.RETIRADO) {
-                                            vm.movimentosDe(p.id).firstOrNull { it.tipo == TipoMov.RETIRADA }?.data
-                                        } else null
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .clickable { vm.ir(Tela.DetalhePallet(p.id)) }
-                                                .background(Color(0xFFFAFAFA))
-                                                .padding(start = 40.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(p.rotulo, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                                Text("Código ${p.codigo}", fontSize = 13.sp, color = Cores.Cinza)
-                                                if (p.lote.isNotBlank()) Text("Lote ${p.lote}", fontSize = 14.sp)
-                                                Text(
-                                                    if (saiu != null) "Saiu em ${dataHora(saiu)}" else "Entrada ${dataCurta(p.criadoEm)}",
-                                                    color = Cores.Cinza, fontSize = 13.sp,
-                                                )
-                                            }
-                                            Text(kg(p.pesoAtual), fontSize = 15.sp)
-                                        }
-                                    }
-                                }
+                        val detalhe = buildList {
+                            add(fornecedores.joinToString(", "))
+                            if (unico) {
+                                ps.first().lote.takeIf { it.isNotBlank() }?.let { add("Lote $it") }
+                            } else {
+                                add(plural(ps.size))
                             }
+                        }.filter { it.isNotBlank() }.joinToString(" · ")
+                        Text(detalhe, color = Cores.Cinza, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(kg(ps.sumOf { it.pesoAtual }), fontWeight = FontWeight.Bold, fontSize = 17.sp, color = cor)
+                    Icon(
+                        when {
+                            unico -> Icons.AutoMirrored.Filled.KeyboardArrowRight
+                            abertoP -> Icons.Filled.ExpandLess
+                            else -> Icons.Filled.ExpandMore
+                        },
+                        null, tint = Cores.Cinza, modifier = Modifier.padding(start = 4.dp),
+                    )
+                }
+                if (abertoP) {
+                    val variosForn = fornecedores.size > 1
+                    ps.sortedWith(compareBy<Pallet>({ matDe[it.materialId]?.fornecedor?.lowercase() ?: "" }, { it.numero })).forEach { p ->
+                        val m = matDe[p.materialId]
+                        val saiu = if (status == Status.RETIRADO) {
+                            vm.movimentosDe(p.id).firstOrNull { it.tipo == TipoMov.RETIRADA }?.data
+                        } else null
+                        HorizontalDivider(color = Cores.CinzaClaro)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { vm.ir(Tela.DetalhePallet(p.id)) }
+                                .background(Color(0xFFFAFAFA))
+                                .padding(start = 24.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                val titulo = listOfNotNull(
+                                    p.rotulo,
+                                    p.lote.takeIf { it.isNotBlank() }?.let { "Lote $it" },
+                                ).joinToString(" · ")
+                                Text(titulo, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                val sub = listOfNotNull(
+                                    if (variosForn) m?.fornecedor else null,
+                                    if (saiu != null) "Saiu ${dataHora(saiu)}" else "Entrada ${dataCurta(p.criadoEm)}",
+                                ).joinToString(" · ")
+                                Text(sub, color = Cores.Cinza, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(kg(p.pesoAtual), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Cores.Cinza)
+                        }
                     }
                 }
             }
