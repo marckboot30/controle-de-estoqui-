@@ -1174,6 +1174,39 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
         }
         Spacer(Modifier.height(16.dp))
 
+        // Pigmento que já tem pallet: oferece somar nele em vez de criar outro
+        val matSel = if (!novo) selecionado?.let { vm.material(it) } else null
+        val existente = if (matSel?.categoria == Categoria.PIGMENTO) {
+            vm.dados.pallets.filter { it.materialId == matSel.id && it.status != Status.RETIRADO }
+                .maxByOrNull { if (it.status == Status.ESTOQUE) Long.MAX_VALUE else it.criadoEm }
+        } else null
+        if (existente != null) {
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = Cores.VerdeClaro),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("Esse pigmento já tem o ${existente.rotulo}", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Com ${kg(if (existente.status == Status.ACABOU) 0.0 else existente.pesoAtual)}. " +
+                            "Melhor somar o que chegou nele do que criar outro pallet.",
+                        fontSize = 14.sp,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            BotaoGrande(
+                if (pesoNum != null && pesoNum > 0) "Somar ${kg(pesoNum)} ao ${existente.rotulo}" else "Informe o peso para somar",
+                Icons.Filled.Add, habilitado = pesoNum != null && pesoNum > 0,
+            ) {
+                if (pesoNum != null && vm.somar(existente.id, pesoNum, lote)) {
+                    vm.ir(Tela.Feito(existente.id, "Entrada de ${kg(pesoNum)} — agora tem"))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Ou crie um pallet separado:", color = Cores.Cinza, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            Spacer(Modifier.height(8.dp))
+        }
         val pronto = pesoNum != null && pesoNum > 0 && qtd >= 1 &&
             (if (novo) nome.isNotBlank() && (fornecedorSel ?: fornecedor).isNotBlank() else selecionado != null)
         BotaoGrande(if (qtd > 1) "Gerar $qtd etiquetas" else "Gerar etiqueta", Icons.Filled.QrCode, habilitado = pronto) {
@@ -1296,6 +1329,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
     var desfazer by remember { mutableStateOf(false) }
     var editarLote by remember { mutableStateOf(false) }
     var saiuPig by remember(p.id, p.pesoAtual) { mutableStateOf("") }
+    var modoEntrada by remember(p.id) { mutableStateOf(false) }
     var mistura by remember(p.id) { mutableStateOf(vm.ultimaMistura) }
 
     Pagina {
@@ -1354,6 +1388,19 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                     }
                     Spacer(Modifier.height(12.dp))
                 }
+                if (m.categoria == Categoria.PIGMENTO) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Chip("Saída", !modoEntrada) { modoEntrada = false }
+                        Chip("Entrada", modoEntrada) { modoEntrada = true }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (m.categoria == Categoria.PIGMENTO && modoEntrada) {
+                    EntradaPigmento(vm, p)
+                } else {
                 OutlinedTextField(
                     value = mistura, onValueChange = { mistura = it },
                     label = { Text("Mistura / OP (opcional)") }, singleLine = true,
@@ -1412,6 +1459,7 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                     Spacer(Modifier.height(8.dp))
                     BotaoSecundario("Recontagem (corrigir peso)", Icons.Filled.Edit) { recontar = true }
                 }
+                }
             }
 
             Status.RETIRADO -> {
@@ -1458,10 +1506,19 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
             }
 
             Status.ACABOU -> {
-                Text(
-                    "Esse pallet já foi todo usado. A etiqueta pode ser jogada fora.",
-                    color = Cores.Cinza, modifier = Modifier.padding(horizontal = 16.dp),
-                )
+                if (m.categoria == Categoria.PIGMENTO) {
+                    Text(
+                        "Esse pigmento acabou. Se chegou mais, dê a entrada aqui mesmo:",
+                        color = Cores.Cinza, modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    EntradaPigmento(vm, p)
+                } else {
+                    Text(
+                        "Esse pallet já foi todo usado. A etiqueta pode ser jogada fora.",
+                        color = Cores.Cinza, modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
             }
         }
 
@@ -2030,10 +2087,10 @@ internal fun acharLote(linhas: List<String>): String? {
         val n = normalizar(l)
         if (n.startsWith("LOTE") || n.startsWith("LOT") && l.contains(':')) {
             val v = semRotulo(l)
-            if (v != l.trim() && v.isNotBlank()) return v
+            if (v != l.trim() && v.isNotBlank() && v.any { it.isDigit() }) return v
             val resto = l.trim().drop(4).trim().trimStart(':', '.', '-', ' ')
-            if (resto.length >= 3) return resto
-            linhas.getOrNull(i + 1)?.trim()?.takeIf { it.length >= 3 }?.let { return it }
+            if (resto.length >= 3 && resto.any { it.isDigit() }) return resto
+            linhas.getOrNull(i + 1)?.trim()?.takeIf { it.length >= 3 && it.any { c -> c.isDigit() } }?.let { return it }
         }
     }
     return null
@@ -2135,6 +2192,49 @@ private fun TelaSaidasPigmento(vm: EstoqueViewModel) {
                     }
                 }
             }
+        }
+    }
+}
+
+
+/** Pigmento: soma o que chegou no pallet que já existe (sem criar pallet novo). */
+@Composable
+private fun EntradaPigmento(vm: EstoqueViewModel, p: Pallet) {
+    var chegou by remember(p.id, p.pesoAtual) { mutableStateOf("") }
+    var lote by remember(p.id) { mutableStateOf("") }
+    val atual = if (p.status == Status.ACABOU) 0.0 else p.pesoAtual
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        colors = CardDefaults.cardColors(containerColor = Cores.VerdeClaro),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Quanto chegou?", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Soma no que já tem (${kg(atual)}). Não cria pallet novo.", fontSize = 15.sp)
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    CampoPeso(chegou, "Quantos kg chegaram") { chegou = it }
+    Spacer(Modifier.height(8.dp))
+    CalculoSacos("Sacos que chegaram") { chegou = it }
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = lote, onValueChange = { lote = it.uppercase() },
+        label = { Text("Lote da nova entrega (opcional)") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    )
+    val k = lerNumero(chegou)
+    if (k != null && k > 0) {
+        Text(
+            "Vai ficar com: ${kg(atual + k)}",
+            fontWeight = FontWeight.SemiBold, color = Cores.Verde,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        )
+    }
+    Spacer(Modifier.height(8.dp))
+    BotaoGrande("Somar ao estoque", Icons.Filled.Add, habilitado = k != null && k > 0) {
+        if (k != null && vm.somar(p.id, k, lote)) {
+            vm.trocar(Tela.Feito(p.id, "Entrada de ${kg(k)} — agora tem"))
         }
     }
 }

@@ -387,6 +387,27 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    /**
+     * Pigmento: chegou mais do mesmo produto (25, 100 kg…). Soma no pallet que já existe,
+     * em vez de criar um pallet novo para cada entrega. Também reativa um pallet que tinha acabado.
+     */
+    fun somar(id: Long, kgEntrou: Double, lote: String = ""): Boolean {
+        val p = pallet(id) ?: return false
+        if (kgEntrou <= 0.0 || p.status == Status.RETIRADO) return false
+        val base = if (p.status == Status.ACABOU) 0.0 else p.pesoAtual
+        val l = lote.trim()
+        val novo = p.copy(
+            pesoAtual = base + kgEntrou,
+            pesoEntrada = p.pesoEntrada + kgEntrou,
+            status = Status.ESTOQUE,
+            lote = if (l.isNotEmpty()) l else p.lote,
+        )
+        registrar(p, novo, TipoMov.ENTRADA, kgEntrou, OBS_SOMADO + if (l.isNotEmpty()) " · lote $l" else "")
+        val m = material(p.materialId)
+        aviso = "Entrada de ${kg(kgEntrou)} em ${m?.nome ?: ""}: agora tem ${kg(novo.pesoAtual)}"
+        return true
+    }
+
     /** O pallet voltou da mistura: registra quanto sobrou. */
     fun retornar(id: Long, sobra: Double) {
         val p = pallet(id) ?: return
@@ -418,7 +439,10 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Última ação do pallet que pode ser desfeita (retirada, volta ou "usou tudo"). */
     fun ultimaDesfazivel(palletId: Long): Movimento? =
-        movimentosDe(palletId).firstOrNull()?.takeIf { it.tipo in setOf(TipoMov.RETIRADA, TipoMov.RETORNO, TipoMov.ACABOU, TipoMov.CONSUMO) }
+        movimentosDe(palletId).firstOrNull()?.takeIf {
+            it.tipo in setOf(TipoMov.RETIRADA, TipoMov.RETORNO, TipoMov.ACABOU, TipoMov.CONSUMO) ||
+                (it.tipo == TipoMov.ENTRADA && it.obs.startsWith(OBS_SOMADO))
+        }
 
     /** Desfaz a última ação do pallet (foi engano). */
     fun desfazer(palletId: Long) {
@@ -429,6 +453,14 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
             TipoMov.RETIRADA -> p.copy(status = Status.ESTOQUE, pesoAtual = mov.peso, pesoRetirado = 0.0)
             TipoMov.RETORNO -> p.copy(status = Status.RETIRADO, pesoAtual = p.pesoRetirado)
             TipoMov.CONSUMO -> p.copy(status = Status.ESTOQUE, pesoAtual = p.pesoAtual + mov.peso)
+            TipoMov.ENTRADA -> {
+                val resta = (p.pesoAtual - mov.peso).coerceAtLeast(0.0)
+                p.copy(
+                    pesoAtual = resta,
+                    pesoEntrada = (p.pesoEntrada - mov.peso).coerceAtLeast(0.0),
+                    status = if (resta < 0.001) Status.ACABOU else Status.ESTOQUE,
+                )
+            }
             TipoMov.ACABOU ->
                 if (anterior?.tipo == TipoMov.RETIRADA) p.copy(status = Status.RETIRADO, pesoAtual = p.pesoRetirado)
                 else p.copy(status = Status.ESTOQUE, pesoAtual = anterior?.saldo ?: mov.peso)
@@ -540,3 +572,7 @@ class EstoqueViewModel(app: Application) : AndroidViewModel(app) {
         false
     }
 }
+
+
+/** Marca no histórico as entradas somadas a um pallet que já existia. */
+const val OBS_SOMADO = "Somado ao pallet"
