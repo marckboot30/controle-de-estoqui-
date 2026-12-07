@@ -372,6 +372,11 @@ private fun TelaEstoque(vm: EstoqueViewModel) {
                 }
             }
         }
+        if (vm.filtroCategoria != Categoria.PIGMENTO) {
+            TextButton(onClick = { vm.ir(Tela.SaidasPigmento) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text("Ver saídas em kg (baixas) →")
+            }
+        }
         Text(
             "Toque nos quadros para ver o que tem em cada um.",
             color = Cores.Cinza, fontSize = 13.sp,
@@ -1176,11 +1181,25 @@ private fun TelaNovoPallet(vm: EstoqueViewModel, materialInicial: Long?) {
 
         // Pigmento que já tem pallet: oferece somar nele em vez de criar outro
         val matSel = if (!novo) selecionado?.let { vm.material(it) } else null
-        val existente = if (matSel?.categoria == Categoria.PIGMENTO) {
-            vm.dados.pallets.filter { it.materialId == matSel.id && it.status != Status.RETIRADO }
-                .maxByOrNull { if (it.status == Status.ESTOQUE) Long.MAX_VALUE else it.criadoEm }
+        val ehPigmento = matSel?.categoria == Categoria.PIGMENTO
+        val existente = if (matSel != null) {
+            vm.dados.pallets.filter {
+                it.materialId == matSel.id && (it.status == Status.ESTOQUE || (ehPigmento && it.status == Status.ACABOU))
+            }.maxByOrNull { if (it.status == Status.ESTOQUE) it.criadoEm + 1_000_000_000_000L else it.criadoEm }
         } else null
-        if (existente != null) {
+        if (existente != null && !ehPigmento) {
+            // Reciclado/virgem: normalmente cada pallet tem sua etiqueta, mas dá para somar se for pouco
+            TextButton(
+                onClick = {
+                    if (pesoNum != null && pesoNum > 0 && vm.somar(existente.id, pesoNum, lote)) {
+                        vm.ir(Tela.Feito(existente.id, "Entrada de ${kg(pesoNum)} — agora tem"))
+                    }
+                },
+                enabled = pesoNum != null && pesoNum > 0,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) { Text("Ou somar ao ${existente.rotulo} que já está no estoque (sem etiqueta nova)") }
+        }
+        if (existente != null && ehPigmento) {
             Card(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 colors = CardDefaults.cardColors(containerColor = Cores.VerdeClaro),
@@ -1329,7 +1348,9 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
     var desfazer by remember { mutableStateOf(false) }
     var editarLote by remember { mutableStateOf(false) }
     var saiuPig by remember(p.id, p.pesoAtual) { mutableStateOf("") }
-    var modoEntrada by remember(p.id) { mutableStateOf(false) }
+    var modo by remember(p.id) {
+        mutableStateOf(if (m.categoria == Categoria.PIGMENTO) ModoPallet.SAIDA else ModoPallet.INTEIRO)
+    }
     var mistura by remember(p.id) { mutableStateOf(vm.ultimaMistura) }
 
     Pagina {
@@ -1388,78 +1409,83 @@ private fun TelaDetalhe(vm: EstoqueViewModel, palletId: Long) {
                     }
                     Spacer(Modifier.height(12.dp))
                 }
-                if (m.categoria == Categoria.PIGMENTO) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Chip("Saída", !modoEntrada) { modoEntrada = false }
-                        Chip("Entrada", modoEntrada) { modoEntrada = true }
-                    }
-                    Spacer(Modifier.height(8.dp))
+                // Mesmo padrão em todas as áreas: Saída em kg, Entrada (soma) e Pallet inteiro p/ mistura
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Chip("Saída (kg)", modo == ModoPallet.SAIDA) { modo = ModoPallet.SAIDA }
+                    Chip("Entrada", modo == ModoPallet.ENTRADA) { modo = ModoPallet.ENTRADA }
+                    Chip("Pallet inteiro", modo == ModoPallet.INTEIRO) { modo = ModoPallet.INTEIRO }
                 }
-                if (m.categoria == Categoria.PIGMENTO && modoEntrada) {
-                    EntradaPigmento(vm, p)
-                } else {
-                OutlinedTextField(
-                    value = mistura, onValueChange = { mistura = it },
-                    label = { Text("Mistura / OP (opcional)") }, singleLine = true,
-                    supportingText = { Text("Para saber depois em qual mistura este pallet entrou") },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                )
                 Spacer(Modifier.height(8.dp))
-                if (m.categoria == Categoria.PIGMENTO) {
-                    // Pigmento: sai em pouca quantidade e não volta — só dá baixa do que saiu
-                    Card(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Cores.LaranjaClaro),
-                    ) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("Quanto saiu para a mistura?", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                            Text("O pallet tem ${kg(p.pesoAtual)}. A baixa desconta só o que saiu.", fontSize = 15.sp)
+                when (modo) {
+                    ModoPallet.ENTRADA -> EntradaPigmento(vm, p)
+                    ModoPallet.SAIDA -> {
+                        OutlinedTextField(
+                            value = mistura, onValueChange = { mistura = it },
+                            label = { Text("Mistura / OP (opcional)") }, singleLine = true,
+                            supportingText = { Text("Para saber depois em qual mistura entrou") },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Card(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            colors = CardDefaults.cardColors(containerColor = Cores.LaranjaClaro),
+                        ) {
+                            Column(Modifier.padding(16.dp)) {
+                                Text("Quanto saiu para a mistura?", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                Text("Tem ${kg(p.pesoAtual)}. A baixa desconta só o que saiu, e o resto fica no estoque.", fontSize = 15.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        CampoPeso(saiuPig, "Quantos kg saíram") { saiuPig = it }
+                        Spacer(Modifier.height(8.dp))
+                        CalculoSacos("Sacos que saíram") { saiuPig = it }
+                        val kgPig = lerNumero(saiuPig)
+                        val demais = kgPig != null && kgPig > p.pesoAtual + 0.001
+                        if (demais) {
+                            Text(
+                                "É mais do que tem (${kg(p.pesoAtual)}).",
+                                color = Cores.Vermelho, fontSize = 14.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        } else if (kgPig != null && kgPig > 0) {
+                            Text(
+                                "Fica no estoque: ${kg(p.pesoAtual - kgPig)}",
+                                fontWeight = FontWeight.SemiBold, color = Cores.Verde,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        BotaoGrande("Dar baixa", Icons.Filled.Upload, cor = Cores.Laranja, habilitado = kgPig != null && kgPig > 0 && !demais) {
+                            if (kgPig != null && vm.consumir(p.id, kgPig, mistura)) {
+                                val resta = vm.pallet(p.id)?.pesoAtual ?: 0.0
+                                vm.trocar(Tela.Feito(p.id, if (resta > 0) "Baixa de ${kg(kgPig)} — restam" else "Baixa de ${kg(kgPig)} — acabou"))
+                            }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    CampoPeso(saiuPig, "Quantos kg saíram") { saiuPig = it }
-                    Spacer(Modifier.height(8.dp))
-                    CalculoSacos("Sacos que saíram") { saiuPig = it }
-                    val kgPig = lerNumero(saiuPig)
-                    val demais = kgPig != null && kgPig > p.pesoAtual + 0.001
-                    if (demais) {
-                        Text(
-                            "É mais do que tem no pallet (${kg(p.pesoAtual)}).",
-                            color = Cores.Vermelho, fontSize = 14.sp,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    ModoPallet.INTEIRO -> {
+                        OutlinedTextField(
+                            value = mistura, onValueChange = { mistura = it },
+                            label = { Text("Mistura / OP (opcional)") }, singleLine = true,
+                            supportingText = { Text("Para saber depois em qual mistura este pallet entrou") },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         )
-                    } else if (kgPig != null && kgPig > 0) {
+                        Spacer(Modifier.height(8.dp))
                         Text(
-                            "Fica no pallet: ${kg(p.pesoAtual - kgPig)}",
-                            fontWeight = FontWeight.SemiBold, color = Cores.Verde,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            "O pallet inteiro (${kg(p.pesoAtual)}) vai para a mistura. Quando voltar, escaneie de novo e informe quanto sobrou.",
+                            color = Cores.Cinza, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp),
                         )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    BotaoGrande("Dar baixa", Icons.Filled.Upload, cor = Cores.Laranja, habilitado = kgPig != null && kgPig > 0 && !demais) {
-                        if (kgPig != null && vm.consumir(p.id, kgPig, mistura)) {
-                            val resta = vm.pallet(p.id)?.pesoAtual ?: 0.0
-                            vm.trocar(Tela.Feito(p.id, if (resta > 0) "Baixa de ${kg(kgPig)} — restam" else "Baixa de ${kg(kgPig)} — pallet acabou"))
+                        Spacer(Modifier.height(12.dp))
+                        BotaoGrande("Remover para a mistura", Icons.Filled.Upload) {
+                            vm.retirar(p.id, mistura)
+                            vm.trocar(Tela.Feito(p.id, "Removido para a mistura"))
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    BotaoSecundario("Recontagem (corrigir peso)", Icons.Filled.Edit) { recontar = true }
-                    TextButton(
-                        onClick = { vm.retirar(p.id, mistura); vm.trocar(Tela.Feito(p.id, "Removido para a mistura")) },
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                    ) { Text("Mover o pallet inteiro para a mistura", color = Cores.Cinza) }
-                } else {
-                    BotaoGrande("Remover para a mistura", Icons.Filled.Upload) {
-                        vm.retirar(p.id, mistura)
-                        vm.trocar(Tela.Feito(p.id, "Removido para a mistura"))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    BotaoSecundario("Recontagem (corrigir peso)", Icons.Filled.Edit) { recontar = true }
                 }
-                }
+                Spacer(Modifier.height(8.dp))
+                BotaoSecundario("Recontagem (corrigir peso)", Icons.Filled.Edit) { recontar = true }
             }
 
             Status.RETIRADO -> {
@@ -2191,7 +2217,7 @@ private fun TelaSaidasPigmento(vm: EstoqueViewModel) {
             if (mv.tipo != TipoMov.CONSUMO || mv.data < desde) return@filter false
             val p = palDe[mv.palletId] ?: return@filter false
             val m = matDe[p.materialId] ?: return@filter false
-            m.categoria == Categoria.PIGMENTO && (termo.isEmpty() ||
+            (vm.filtroCategoria == null || m.categoria == vm.filtroCategoria) && (termo.isEmpty() ||
                 listOf(m.nome, m.fornecedor, m.codigoProduto, p.codigo, p.lote, mv.obs).any { it.contains(termo, ignoreCase = true) })
         }
         .sortedByDescending { it.data }
@@ -2199,7 +2225,9 @@ private fun TelaSaidasPigmento(vm: EstoqueViewModel) {
     val horaFmt = SimpleDateFormat("HH:mm", Locale("pt", "BR"))
 
     Pagina {
-        Cabecalho("Saídas de pigmento", voltar = { vm.voltar() })
+        Cabecalho(if (vm.filtroCategoria == Categoria.PIGMENTO) "Saídas de pigmento" else "Saídas em kg", voltar = { vm.voltar() })
+        FiltroAreas(vm)
+        Spacer(Modifier.height(8.dp))
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2219,7 +2247,7 @@ private fun TelaSaidasPigmento(vm: EstoqueViewModel) {
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         if (saidas.isEmpty()) {
-            Text("Nenhuma saída de pigmento nesse período.", color = Cores.Cinza, modifier = Modifier.padding(16.dp))
+            Text("Nenhuma saída em kg nesse período.", color = Cores.Cinza, modifier = Modifier.padding(16.dp))
         }
         saidas.groupBy { inicioDoDia(it.data) }.forEach { (dia, lista) ->
             Row(
@@ -2304,3 +2332,6 @@ private fun EntradaPigmento(vm: EstoqueViewModel, p: Pallet) {
         }
     }
 }
+
+
+private enum class ModoPallet { SAIDA, ENTRADA, INTEIRO }
