@@ -1725,26 +1725,92 @@ private fun TelaHistorico(vm: EstoqueViewModel) {
             if (termo.isEmpty()) return@filter true
             val p = palletPorId[mv.palletId]
             val m = p?.let { materialPorId[it.materialId] }
-            listOfNotNull(mv.obs, m?.titulo, p?.codigo, p?.rotulo, p?.lote, mv.tipo.rotulo).any { it.contains(termo, ignoreCase = true) }
+            listOfNotNull(mv.obs, m?.titulo, m?.codigoProduto, p?.codigo, p?.rotulo, p?.lote, mv.tipo.rotulo).any { it.contains(termo, ignoreCase = true) }
         }
-        .take(500)
+    val porDia = movs.groupBy { inicioDoDia(it.data) }.toList()   // já vem do mais novo para o mais velho
+    val hoje = inicioDoDia()
+    val diaFmt = SimpleDateFormat("EEEE, dd/MM/yyyy", Locale("pt", "BR"))
+    val horaFmt = SimpleDateFormat("HH:mm", Locale("pt", "BR"))
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Cabecalho("Histórico") }
         item {
             OutlinedTextField(
                 value = busca, onValueChange = { busca = it },
-                label = { Text("Buscar (produto, mistura, código…)") }, singleLine = true,
+                placeholder = { Text("Buscar (produto, mistura, código, lote…)") },
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                singleLine = true, shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        if (movs.isEmpty()) {
+        if (porDia.isEmpty()) {
             item { Text("Nada encontrado.", color = Cores.Cinza, modifier = Modifier.padding(16.dp)) }
         }
-        items(movs) { mov ->
-            val p = palletPorId[mov.palletId]
-            val m = p?.let { materialPorId[it.materialId] }
-            ItemMovimento(mov, listOfNotNull(m?.titulo, p?.rotulo, p?.lote?.takeIf { it.isNotBlank() }?.let { "· Lote $it" }).joinToString(" ")) {
-                if (p != null) vm.ir(Tela.DetalhePallet(p.id))
+        porDia.forEach { (dia, lista) ->
+            // Hoje vem aberto; os outros dias, fechados. Na busca, tudo aberto.
+            val chave = "dia:$dia"
+            val aberto = termo.isNotEmpty() || (if (dia == hoje) chave !in vm.expandidos else chave in vm.expandidos)
+            val entrou = lista.filter { it.tipo == TipoMov.ENTRADA || it.tipo == TipoMov.IMPORTADO }.sumOf { it.peso }
+            val saiu = lista.filter { it.tipo == TipoMov.CONSUMO || it.tipo == TipoMov.RETIRADA }.sumOf { it.peso }
+            item(key = chave) {
+                Card(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { vm.alternar(chave) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            val titulo = if (dia == hoje) "Hoje" else diaFmt.format(Date(dia)).replaceFirstChar { it.uppercase() }
+                            Text(titulo, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Text(
+                                "${lista.size} registro" + (if (lista.size == 1) "" else "s") +
+                                    (if (entrou > 0) " · entrou ${kg(entrou)}" else "") +
+                                    (if (saiu > 0) " · saiu ${kg(saiu)}" else ""),
+                                color = Cores.Cinza, fontSize = 13.sp,
+                            )
+                        }
+                        Icon(if (aberto) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Cores.Cinza)
+                    }
+                    if (aberto) {
+                        lista.forEach { mv ->
+                            val p = palletPorId[mv.palletId]
+                            val m = p?.let { materialPorId[it.materialId] }
+                            val cor = when (mv.tipo) {
+                                TipoMov.ENTRADA, TipoMov.IMPORTADO, TipoMov.RETORNO -> Cores.Verde
+                                TipoMov.RETIRADA, TipoMov.CONSUMO -> Cores.Laranja
+                                TipoMov.ACABOU -> Cores.Cinza
+                                TipoMov.AJUSTE -> Color(0xFF1565C0)
+                            }
+                            HorizontalDivider(color = Cores.CinzaClaro)
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable { if (p != null) vm.ir(Tela.DetalhePallet(p.id)) }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(horaFmt.format(Date(mv.data)), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.width(50.dp))
+                                Box(Modifier.padding(top = 5.dp).size(9.dp).background(cor, RoundedCornerShape(50)))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("${mv.tipo.rotulo} · ${kg(mv.peso)}", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                    Text(
+                                        listOfNotNull(m?.nome, p?.rotulo).joinToString(" "),
+                                        fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val extra = listOfNotNull(
+                                        p?.lote?.takeIf { it.isNotBlank() }?.let { "Lote $it" },
+                                        mv.obs.takeIf { it.isNotBlank() },
+                                    ).joinToString(" · ")
+                                    if (extra.isNotEmpty()) {
+                                        Text(extra, color = Cores.Cinza, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
